@@ -1,0 +1,109 @@
+:root {
+  --paper: #faf8f2;
+  --ink: #202426;
+  --muted: #595b59;
+  --line: #dcdad1;
+  --accent: #bd3821;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  --serif: Georgia, 'Times New Roman', 'Liberation Serif', serif;
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box; }
+body, h1, h2, h3, p, figure { margin: 0; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
+button:hover, a:hover, em { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+::selection { background: #f7cebc; color: var(--ink); }
+svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.wrap { width: min(1160px, 88%); margin-inline: auto; }
+header, nav, .brand, .actions, .button, figcaption, footer, .platforms, .command { display: flex; align-items: center; }
+header { justify-content: space-between; padding-block: 25px; border-bottom: 1px solid var(--line); }
+.brand { gap: 11px; font: 700 34px/1 var(--serif); letter-spacing: -.06em; padding-bottom: 4px; }
+.brand img { margin-top: 4px; }
+nav { gap: clamp(16px, 3vw, 38px); font-size: 15px; }
+.hero { display: grid; grid-template-columns: 39% 56%; justify-content: space-between; align-items: center; padding-block: clamp(52px, 6.2vw, 92px) clamp(48px, 5vw, 76px); }
+.intro { padding-bottom: 34px; }
+h1 { font: 400 clamp(42px, 5.18vw, 69px)/1.02 var(--serif); letter-spacing: -.052em; }
+em { font-weight: 400; }
+p { color: var(--muted); text-wrap: pretty; }
+.intro p { font-size: clamp(17px, 1.4vw, 19px); max-width: 38ch; margin-block: 25px 30px; line-height: 1.56; }
+.actions { gap: 24px; flex-wrap: wrap; }
+.button { background: var(--ink); color: white; padding: 13px 21px; border-radius: 7px; font-weight: 600; gap: 16px; }
+.button svg { width: 18px; }
+.button:hover { color: white; background: var(--accent); }
+.secondary { font-size: 15px; font-weight: 600; }
+.secondary span { color: var(--accent); margin-left: 2px; }
+small, footer { color: var(--muted); font-size: 14px; }
+small { display: block; margin-top: 15px; }
+.screen {
+  display: block; overflow: hidden; border-radius: 12px; background: #151922;
+  box-shadow: 0 20px 46px -20px #271a0940, 0 3px 8px #271a0912, 0 0 0 1px #2024261a;
+  cursor: zoom-in;
+}
+.screen img { width: 100%; height: auto; display: block; }
+.titlebar { display: grid; position: relative; place-items: center; height: 39px; color: #adb6c6; font: 13px var(--mono); border-bottom: 1px solid #ffffff12; }
+.titlebar span { position: absolute; left: 16px; width: 9px; height: 9px; background: #e87761; box-shadow: 16px 0 #e5ba69, 32px 0 #88b096; border-radius: 50%; }
+figcaption { justify-content: center; gap: clamp(16px, 2.2vw, 32px); padding-top: 14px; font-size: 14px; color: var(--muted); }
+figcaption a, .platforms button { padding: 6px 0 4px; border-bottom: 2px solid transparent; }
+[aria-current=true], [aria-pressed=true] { color: var(--accent); border-color: currentColor; }
+section { padding: 44px 0 60px; border-top: 1px solid var(--line); }
+.label { font: 600 13px/1.5 var(--mono); letter-spacing: .1em; color: var(--accent); text-transform: uppercase; margin-bottom: 32px; }
+.label::before { content: '/ '; opacity: .65; }
+.features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6%; }
+article svg { width: 26px; display: block; margin-bottom: 16px; }
+h3 { font-size: 21px; letter-spacing: -.035em; line-height: 1.3; margin-bottom: 9px; }
+code, kbd { font: .89em/1.45 var(--mono); color: var(--ink); }
+kbd { font-size: .81em; white-space: nowrap; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 1px 4px; background: #fffdf8; }
+.install h3 { font: 400 clamp(30px, 3.3vw, 44px)/1.15 var(--serif); letter-spacing: -.04em; }
+.platforms { gap: 26px; margin: 22px 0 14px; font-weight: 600; font-size: 15px; }
+.platforms[hidden] { display: none; }
+.command { background: #151922; border-radius: 8px; padding: 14px 17px 14px 22px; gap: 18px; justify-content: space-between; }
+.command code { font-size: 15px; line-height: 1.65; color: #eef1f6; overflow-wrap: anywhere; user-select: all; }
+.command button { flex: none; color: #faf8f2; border: 1px solid #505764; border-radius: 5px; font: 14px/1.5 var(--mono); padding: 7px 12px; }
+.command button:hover { background: #353b46; }
+.note { font-size: 14px; margin: 12px 0 30px; overflow-wrap: anywhere; }
+.install .secondary { display: inline-block; margin-top: 16px; }
+footer { border-top: 1px solid var(--line); gap: 24px; padding: 30px 0 40px; }
+footer span { margin-right: auto; }
+footer strong { font: bold 22px var(--serif); color: var(--ink); }
+@media (max-width: 960px) {
+  .wrap { width: min(91%, 740px); }
+  .hero { grid-template-columns: 100%; gap: 40px; }
+  .intro { text-align: center; padding: 0; }
+  h1 { font-size: clamp(42px, 9vw, 62px); }
+  .intro p { margin: 20px auto 24px; max-width: 46ch; }
+  .actions { justify-content: center; }
+  .features { gap: 4%; }
+}
+@media (max-width: 700px) {
+  header { padding-block: 16px; }
+  .brand { font-size: 28px; gap: 7px; }
+  .brand img { width: 28px; height: 28px; }
+  nav { font-size: 14px; gap: 14px; }
+  .hero { padding-block: 44px 36px; gap: 32px; }
+  h1 { font-size: clamp(39px, 11.3vw, 58px); }
+  .intro p { font-size: 16px; max-width: 36ch; }
+  .button { padding: 10px 16px; gap: 10px; }
+  .actions { gap: 17px; }
+  .titlebar { height: 29px; font-size: 11px; }
+  .titlebar span { left: 11px; width: 7px; height: 7px; box-shadow: 12px 0 #e5ba69, 24px 0 #88b096; }
+  figcaption { font-size: clamp(12px, 3.4vw, 14px); gap: 4.5%; padding-top: 10px; }
+  figcaption a { padding-top: 10px; }
+  section { padding: 32px 0 40px; }
+  .label { margin-bottom: 24px; }
+  .features { grid-template-columns: 1fr; gap: 27px; }
+  article { position: relative; padding-left: 40px; }
+  article svg { position: absolute; left: 0; top: 1px; width: 23px; }
+  h3 { font-size: 19px; margin-bottom: 5px; }
+  .command { flex-direction: column; align-items: end; padding: 16px; gap: 10px; }
+  .command code { font-size: 14px; width: 100%; }
+  footer { gap: 14px; flex-wrap: wrap; font-size: 13px; }
+}
+@media (max-width: 370px) {
+  nav { gap: 10px; font-size: 13px; }
+  figcaption { gap: 10px; }
+}

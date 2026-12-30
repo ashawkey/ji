@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf8f2">
+  <title>ji · 字 — A tiny editor for your terminal</title>
+  <meta name="description" content="Edit one file at a time, locally or over SSH. A small terminal editor with familiar shortcuts, a command bar, and built-in syntax highlighting. Download ji for Linux, macOS or Windows.">
+  <meta property="og:title" content="ji · 字 — A tiny editor for your terminal">
+  <meta property="og:description" content="Open a file, start typing, and save. One binary for Linux, macOS or Windows.">
+  <meta property="og:image" content="https://ashawkey.github.io/ji/assets/editor.webp">
+  <link rel="icon" href="assets/ji.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <header class="wrap">
+    <a class="brand" href="./" aria-label="ji home"><img src="assets/ji.svg" width="35" height="35" alt="">ji</a>
+    <nav aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/ashawkey/ji#using-ji">Guide</a>
+      <a href="https://github.com/ashawkey/ji">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main>
+    <div class="hero wrap">
+      <div class="intro">
+        <h1>A tiny editor<br>for your <em>terminal.</em></h1>
+        <p>Open one file at a time, locally or over SSH. Start typing right away. No modes to learn, no plugins to install.</p>
+        <div class="actions">
+          <a class="button" href="#install">Install ji <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v13m-6-6 6 6 6-6"/></svg></a>
+          <a class="secondary" href="https://github.com/ashawkey/ji/releases/latest">All downloads <span aria-hidden="true">↗</span></a>
+        </div>
+        <small>Linux &nbsp;·&nbsp; macOS &nbsp;·&nbsp; Windows</small>
+      </div>
+      <figure>
+        <a class="screen" href="assets/editor.webp" target="_blank" rel="noopener" aria-label="Open full-size screenshot in a new tab" aria-describedby="preview">
+          <span class="titlebar"><span aria-hidden="true"></span>ji palette.py</span>
+          <img id="preview" src="assets/editor.webp" width="1604" height="970" alt="Editing palette.py in ji with Python syntax highlighting and matching parentheses">
+        </a>
+        <figcaption aria-label="Editor screenshots">
+          <a href="assets/editor.webp" aria-current="true" data-alt="Editing palette.py in ji with Python syntax highlighting and matching parentheses">Editor</a>
+          <a href="assets/commands.webp" data-alt="Ctrl+P opens a list of commands with live suggestions in the status bar">Commands</a>
+          <a href="assets/selection.webp" data-alt="Selected source code with ji’s right-click menu for copying, pasting, and selecting all">Selection</a>
+          <a href="assets/light.webp" data-alt="The same Python file with the light color theme">Light theme</a>
+        </figcaption>
+      </figure>
+    </div>
+    <section id="features" class="wrap">
+      <h2 class="label">Features</h2>
+      <div class="features">
+        <article>
+          <svg viewBox="0 0 28 28" aria-hidden="true"><path d="m9 7-7 7 7 7m10-14 7 7-7 7M16.5 4l-5 20"/></svg>
+          <h3>Ready to write</h3>
+          <p>Get syntax highlighting, smart indentation and seven themes in one binary. Use <kbd>Ctrl+F</kbd> to find and <kbd>Ctrl+S</kbd> to save.</p>
+        </article>
+        <article>
+          <svg viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="4" width="24" height="20" rx="3"/><path d="m7 10 4 4-4 4m8 0h6"/></svg>
+          <h3>One command bar</h3>
+          <p>Press <kbd>Ctrl+P</kbd> and type <code>42</code> to jump to a line, <code>@main</code> to find a symbol, or <code>diff git</code> to compare with Git HEAD.</p>
+        </article>
+        <article>
+          <svg viewBox="0 0 28 28" aria-hidden="true"><rect x="9" y="9" width="15" height="16" rx="2"/><path d="M5 19H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v0M13 14h7m-7 5h5"/></svg>
+          <h3>Copy across SSH</h3>
+          <p>Drag to select, then press <kbd>Ctrl+K</kbd> to copy the original text, without line numbers or soft wraps. Your terminal must allow OSC 52 clipboard writes.</p>
+        </article>
+      </div>
+    </section>
+    <section id="install" class="wrap">
+      <h2 class="label">Install</h2>
+      <div class="install">
+        <h3>One command to install or upgrade.</h3>
+        <p>No Rust or admin rights needed. Using SSH? Run this on the remote machine.</p>
+        <div class="platforms" role="group" aria-label="Installation platform" hidden>
+          <button type="button" aria-controls="unix" aria-pressed="true">Linux / macOS</button>
+          <button type="button" aria-controls="windows" aria-pressed="false">Windows</button>
+        </div>
+        <div id="unix">
+          <noscript>Linux / macOS</noscript>
+          <div class="command"><code>(set -o pipefail; curl -fsSL https://github.com/ashawkey/ji/releases/latest/download/install.sh | sh)</code></div>
+          <p class="note">Bash or Zsh · x86_64 / ARM64 · Installs to <code>~/.local/bin/ji</code>. Add <code>~/.local/bin</code> to your PATH if needed.</p>
+        </div>
+        <div id="windows">
+          <noscript>Windows</noscript>
+          <div class="command"><code>irm https://raw.githubusercontent.com/ashawkey/ji/main/install.ps1 | iex</code></div>
+          <p class="note">PowerShell · x64 / ARM64 · Installs to <code>%LOCALAPPDATA%\Programs\ji</code>. Restart your terminal to refresh PATH.</p>
+        </div>
+        <p>Try <code>ji notes.md</code> to open a file or <code>ji .</code> to browse a directory. Press <kbd>Ctrl+C</kbd> to quit.</p>
+        <a class="secondary" href="https://github.com/ashawkey/ji/releases/latest">Binaries and checksums <span aria-hidden="true">↗</span></a>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <span><strong>ji</strong> &nbsp; 字, a written character.</span>
+    <a href="https://github.com/ashawkey/ji/blob/main/docs/guide.zh-CN.md" lang="zh-CN">中文手册</a>
+    <a href="https://github.com/ashawkey/ji">GitHub ↗</a>
+  </footer>
+</body>
+</html>
