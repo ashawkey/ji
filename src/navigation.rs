@@ -534,7 +534,6 @@ mod tests {
         let paths = [b"x \xff\x1b", b"x \xfe\x1b"]
             .map(|name| dir.path().join(std::ffi::OsStr::from_bytes(name)));
         for path in &paths {
-            fs::write(path, "").unwrap();
             let mut arg = path.as_os_str().to_owned();
             arg.push(":4:2");
             assert_eq!(
@@ -542,8 +541,17 @@ mod tests {
                 (path.clone(), Some("4:2".into()))
             );
         }
-        for mut p in [Picker::files(dir.path()), Picker::recent(&paths)] {
-            assert!(p.rows(2).iter().all(|(s, _)| !s.contains('\x1b')));
+        // APFS rejects non-UTF-8 filenames. Construct the same entries as a
+        // directory listing without requiring the host to store these names.
+        let entries = paths
+            .iter()
+            .map(|path| Entry::path(path.file_name().unwrap(), path.clone(), false))
+            .collect();
+        let files = Picker::new(Source::Files(dir.path().to_owned()), entries);
+        for mut p in [files, Picker::recent(&paths)] {
+            let rows = p.rows(2);
+            assert_eq!(rows[0].0, rows[1].0);
+            assert!(!rows[0].0.contains('\x1b'));
             let first = p.key(Enter.into()).unwrap();
             assert_eq!(p.key(Down.into()), None);
             assert_eq!(p.key(Tab.into()), None);
