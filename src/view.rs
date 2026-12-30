@@ -1,8 +1,9 @@
 use crate::{
     editor::Editor,
     layout::{clipped, glyph, line},
+    menu::ITEMS,
+    selection::LIMIT,
     syntax::Syntax,
-    LIMIT,
 };
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
@@ -229,6 +230,29 @@ impl View {
                 std::mem::swap(prev, &mut buf);
             }
         }
+        if let Some(menu) = editor.menu {
+            for (i, (_, label, hint)) in ITEMS.iter().enumerate() {
+                let y = menu.y + i;
+                // The overlay isn't part of the document row. Repaint underneath
+                // it on the next frame, even if only the menu changed.
+                self.previous[y].clear();
+                buf.clear();
+                if menu.selected == i {
+                    ink(&mut buf, 0xffffff, palette.badge);
+                } else {
+                    ink(&mut buf, palette.label, palette.bar);
+                }
+                let hint = if menu.width >= 17 { hint } else { "" };
+                write!(
+                    buf,
+                    " {label:<width$}{hint} ",
+                    width = menu.width - 2 - hint.len()
+                )
+                .unwrap();
+                queue!(out, MoveTo(menu.x as u16, y as u16))?;
+                out.write_all(&buf)?;
+            }
+        }
         buf.clear();
         let badge = if width >= 34 { " ji " } else { "" };
         ink(&mut buf, 0xffffff, palette.badge);
@@ -239,7 +263,11 @@ impl View {
         queue!(out, MoveTo(0, editor.height as u16))?;
         out.write_all(&buf)?;
         queue!(out, Print("\x1b[K"), Print(label), Print("\x1b[0m"))?;
-        if !editor.screen && y >= editor.top && y < editor.top + editor.height {
+        if editor.menu.is_none()
+            && !editor.screen
+            && y >= editor.top
+            && y < editor.top + editor.height
+        {
             queue!(
                 out,
                 MoveTo(

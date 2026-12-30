@@ -179,3 +179,85 @@ fn find_paste_undo_and_quit_confirmation() {
     assert_eq!(e.key(ctrl('c')), Action::Draw);
     assert_eq!(e.key(ctrl('c')), Action::Quit);
 }
+
+#[test]
+fn menu_activates_only_the_chosen_command_and_preserves_selection() {
+    let mut e = sample_at_width("alpha beta", 30);
+    e.resize(30, 8);
+    e.mouse(mouse(Down(Left), 5, 0));
+    e.mouse(mouse(Up(Left), 10, 0));
+    e.mouse(mouse(Down(Right), 29, 7));
+    let m = e.menu.unwrap();
+    assert_eq!((m.x + m.width, m.y + crate::menu::ITEMS.len()), (30, 8));
+    assert_eq!(e.mouse(mouse(Down(Left), 12, 4)), Action::Osc52);
+    assert!(e.menu.is_none());
+    assert_eq!(selected(&e), "alpha");
+    e.key(KeyCode::F(7).into());
+    e.mouse(mouse(Down(Left), 0, 7));
+    assert!(e.menu.is_none());
+    assert_eq!(selected(&e), "alpha");
+    e.key(KeyCode::F(7).into());
+    e.key(KeyCode::Down.into());
+    e.key(KeyCode::Down.into());
+    e.key(KeyCode::Enter.into());
+    assert_eq!(selected(&e), "alpha beta");
+    e.key(KeyCode::F(7).into());
+    e.key(KeyCode::Up.into());
+    assert_eq!(e.key(KeyCode::Enter.into()), Action::ToggleMouse);
+    assert!(e.screen && e.menu.is_none());
+}
+
+#[test]
+fn menu_dismissal_and_paste_do_not_leak_keys_or_damage_text() {
+    let mut e = sample_at_width("alpha", 40);
+    e.resize(40, 7);
+    e.key(ctrl('a'));
+    e.selection_changed = false;
+    e.key(KeyCode::F(7).into());
+    e.key(KeyCode::Esc.into());
+    assert!(e.menu.is_none() && e.snapshot_ready());
+    assert_eq!(selected(&e), "alpha");
+    e.key(KeyCode::F(7).into());
+    assert_eq!(e.key(ctrl('k')), Action::Draw);
+    assert!(e.menu.is_none());
+    e.key(KeyCode::Home.into());
+    e.key(KeyCode::F(7).into());
+    e.resize(10, 2);
+    assert!(e.menu.is_none());
+    e.key(KeyCode::F(7).into());
+    assert!(e.menu.is_none());
+    e.resize(40, 7);
+    e.key(KeyCode::F(7).into());
+    e.paste("new ");
+    assert_eq!(e.doc.text, "new alpha");
+    assert!(e.menu.is_none());
+}
+
+#[test]
+fn forwarded_shortcuts_distinguish_copy_from_interrupt() {
+    let mut e = sample("αβγ");
+    let cmd = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::SUPER);
+    e.key(cmd('a'));
+    assert_eq!(selected(&e), "αβγ");
+    assert_eq!(e.key(cmd('c')), Action::Osc52);
+    for c in ['C', 'c'] {
+        let copy = KeyEvent::new(
+            KeyCode::Char(c),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        );
+        assert_eq!(e.key(copy), Action::Osc52);
+    }
+    e.paste("δ");
+    e.key(cmd('z'));
+    assert_eq!(e.doc.text, "αβγ");
+    e.key(KeyEvent::new(
+        KeyCode::Char('z'),
+        KeyModifiers::SUPER | KeyModifiers::SHIFT,
+    ));
+    assert_eq!(e.doc.text, "δ");
+    assert_eq!(e.key(ctrl('c')), Action::Draw);
+    let mut repeat = ctrl('c');
+    repeat.kind = crossterm::event::KeyEventKind::Repeat;
+    assert_eq!(e.key(repeat), Action::Ignore);
+    assert_eq!(e.key(ctrl('c')), Action::Quit);
+}

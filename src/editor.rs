@@ -1,6 +1,9 @@
 use crate::document::Document;
 use crate::layout::{line, next, previous, word, Layout};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crate::menu::{Item, Menu, ITEMS};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -20,6 +23,7 @@ pub struct Editor {
     pub message: String,
     pub query: Option<String>,
     pub screen: bool,
+    pub menu: Option<Menu>,
     pub selection_changed: bool,
     line_numbers: bool,
     quit_pending: bool,
@@ -57,6 +61,7 @@ impl Editor {
             message: String::new(),
             query: None,
             screen: false,
+            menu: None,
             selection_changed: false,
             line_numbers: true,
             quit_pending: false,
@@ -67,6 +72,7 @@ impl Editor {
     }
 
     pub fn resize(&mut self, width: usize, height: usize) {
+        self.menu = None;
         let cursor = self.layout.row_at(self.doc.cursor);
         let visible = (self.top..self.top + self.height).contains(&cursor);
         self.height = height;
@@ -149,6 +155,7 @@ impl Editor {
     }
 
     pub fn paste(&mut self, text: &str) {
+        self.menu = None;
         self.message.clear();
         self.quit_pending = false;
         self.drag = None;
@@ -163,14 +170,108 @@ impl Editor {
         }
     }
 
+    fn open_menu(&mut self, x: usize, y: usize) -> Action {
+        self.quit_pending = false;
+        self.query = None;
+        self.drag = None;
+        self.last_click = None;
+        self.message.clear();
+        self.menu = Menu::new(x, y, self.layout.width + self.gutter, self.height);
+        if self.menu.is_none() {
+            self.message = "F6 copy · F2 screen".into();
+        }
+        Action::Draw
+    }
+
+    fn menu_action(&mut self, item: Item) -> Action {
+        self.menu = None;
+        match item {
+            Item::Copy => Action::Osc52,
+            Item::Paste => {
+                // Terminal paste is pushed by the user, never pulled from the host.
+                self.message = "Paste with Cmd+V or Ctrl+Shift+V".into();
+                Action::Draw
+            }
+            Item::SelectAll => self.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL)),
+            Item::Screen => self.key(KeyCode::F(2).into()),
+        }
+    }
+
     pub fn key(&mut self, key: KeyEvent) -> Action {
+        // The host may have invalidated its snapshot before sending an edit key.
+        // A menu can consume that key without changing the selected text.
+        let had_menu = self.menu.is_some();
+        let action = self.handle_key(key);
+        if had_menu {
+            self.selection_changed = true;
+            if action == Action::Ignore {
+                return Action::Draw;
+            }
+        }
+        action
+    }
+
+    fn handle_key(&mut self, mut key: KeyEvent) -> Action {
         use KeyCode::*;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let command = key
+            .modifiers
+            .intersects(KeyModifiers::SUPER | KeyModifiers::META);
+        if key.kind == KeyEventKind::Repeat && ctrl && matches!(key.code, Char('c' | 'q')) {
+            return Action::Ignore;
+        }
+        if let Some(mut menu) = self.menu.take() {
+            match key.code {
+                Esc | F(7) => return Action::Draw,
+                Up | Down => {
+                    menu.navigate(key.code);
+                    self.menu = Some(menu);
+                    return Action::Draw;
+                }
+                Enter => return self.menu_action(ITEMS[menu.selected].0),
+                _ if !ctrl && !command => return Action::Draw,
+                _ => {}
+            }
+        }
+        if key.code == F(7) && !self.screen {
+            let (y, x) = self.layout.locate(&self.doc.text, self.doc.cursor);
+            return self.open_menu(x + self.gutter, y.saturating_sub(self.top));
+        }
+        let interrupt =
+            key.modifiers == KeyModifiers::CONTROL && matches!(key.code, Char('c' | 'q'));
+        if !interrupt {
+            self.quit_pending = false;
+        }
+        // CSI-u can distinguish modified letters that legacy terminals collapse
+        // into the same byte. Never turn Ctrl+Shift+C into the exit shortcut.
+        if let Char(c) = key.code {
+            let letter = c.to_ascii_lowercase();
+            if command || (ctrl && (shift || c.is_ascii_uppercase())) {
+                match letter {
+                    'c' => return Action::Osc52,
+                    'v' => return self.menu_action(Item::Paste),
+                    'z' if shift || c.is_ascii_uppercase() => {
+                        key = KeyEvent::new(Char('y'), KeyModifiers::CONTROL)
+                    }
+                    's' | 'a' | 'f' | 'z' | 'y' if command => {
+                        key = KeyEvent::new(Char(letter), KeyModifiers::CONTROL)
+                    }
+                    _ => return Action::Draw,
+                }
+            }
+        } else if command {
+            key.code = match key.code {
+                Left => Home,
+                Right => End,
+                code => code,
+            };
+        }
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         self.message.clear();
         self.drag = None;
         self.last_click = None;
-        if ctrl && matches!(key.code, Char('c' | 'q')) {
+        if interrupt {
             if !self.doc.dirty() || self.quit_pending {
                 return Action::Quit;
             }
@@ -179,7 +280,6 @@ impl Editor {
             self.message = "Unsaved · ^S save · ^C again to discard · Esc cancel".into();
             return Action::Draw;
         }
-        self.quit_pending = false;
         let pos = self.doc.cursor;
         let selection = self.doc.selection();
         if ctrl && key.code == Char('s') {
@@ -212,6 +312,9 @@ impl Editor {
             self.resize(self.layout.width + self.gutter, self.height);
             return action;
         }
+        if key.code == F(6) {
+            return Action::Osc52;
+        }
         if let Some(query) = &mut self.query {
             match key.code {
                 Esc => {
@@ -235,7 +338,6 @@ impl Editor {
         }
         let text = &self.doc.text;
         let target = match key.code {
-            F(6) => return Action::Osc52,
             Char('z' | 'y') if ctrl => {
                 if key.code == Char('y') || shift {
                     self.doc.redo();
@@ -352,6 +454,21 @@ impl Editor {
     pub fn mouse(&mut self, event: MouseEvent) -> Action {
         use MouseEventKind::*;
         let (x, y) = (event.column as usize, event.row as usize);
+        if event.kind == Down(MouseButton::Right) {
+            return self.open_menu(x, y);
+        }
+        if let Some(menu) = self.menu {
+            if event.kind == Down(MouseButton::Left) {
+                self.menu = None;
+                return menu
+                    .click(x, y)
+                    .map_or(Action::Draw, |item| self.menu_action(item));
+            }
+            if !matches!(event.kind, ScrollUp | ScrollDown) {
+                return Action::Ignore;
+            }
+            self.menu = None;
+        }
         match event.kind {
             ScrollUp | ScrollDown => self.scroll(if event.kind == ScrollUp { -3 } else { 3 }),
             Down(MouseButton::Left) if y < self.height => {
@@ -398,7 +515,8 @@ impl Editor {
                 drag.x = x;
                 self.extend(x, y.min(self.height - 1));
             }
-            Up(MouseButton::Left) if self.drag.is_some() => {
+            Up(MouseButton::Left) => {
+                // Also refresh after a status-bar click or a dismissed menu.
                 self.extend(x, y.min(self.height - 1));
                 self.drag = None;
                 self.selection_changed = true;

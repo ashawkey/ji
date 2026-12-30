@@ -1,12 +1,13 @@
 mod document;
 mod editor;
 mod layout;
+mod menu;
+mod selection;
 mod syntax;
 #[cfg(test)]
 mod tests;
 mod view;
 
-use base64::{engine::general_purpose::STANDARD, Engine};
 use crossterm::{
     cursor::{SetCursorStyle, Show},
     event::{
@@ -14,11 +15,12 @@ use crossterm::{
         KeyEventKind,
     },
     execute, queue,
-    style::{Print, ResetColor},
+    style::ResetColor,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use document::Document;
 use editor::{Action, Editor};
+use selection::Selection;
 use std::{
     env,
     io::{self, IsTerminal, Write},
@@ -28,16 +30,17 @@ use std::{
 use syntax::Syntax;
 use view::View;
 
-const START: &str = "\x1b]777;ji;start\x07";
-const END: &str = "\x1b]777;ji;end\x07";
-const LIMIT: usize = 1024 * 1024;
+struct Terminal {
+    selection: Selection,
+}
 
-struct Terminal;
 impl Drop for Terminal {
     fn drop(&mut self) {
+        let _ = self.selection.end(&mut io::stdout());
+        #[cfg(not(windows))]
+        let _ = execute!(io::stdout(), event::PopKeyboardEnhancementFlags);
         let _ = execute!(
             io::stdout(),
-            Print(END),
             DisableMouseCapture,
             DisableBracketedPaste,
             ResetColor,
@@ -52,17 +55,10 @@ impl Drop for Terminal {
 fn enable_mouse(out: &mut impl Write) -> io::Result<()> {
     // Request press/drag rather than every pointer movement over SSH.
     #[cfg(not(windows))]
-    queue!(out, Print("\x1b[?1002h\x1b[?1006h"))?;
+    out.write_all(b"\x1b[?1002h\x1b[?1006h")?;
     #[cfg(windows)]
     queue!(out, event::EnableMouseCapture)?;
-    queue!(out, Print(START))
-}
-
-fn snapshot(text: &str) -> String {
-    if text.len() > LIMIT {
-        return "\x1b]777;ji;large\x07".into();
-    }
-    format!("\x1b]777;ji;sel;{}\x07", STANDARD.encode(text))
+    Ok(())
 }
 
 fn run(path: &Path) -> io::Result<()> {
@@ -81,7 +77,9 @@ fn run(path: &Path) -> io::Result<()> {
         rows.saturating_sub(1).max(1) as usize,
     );
     terminal::enable_raw_mode()?;
-    let _restore = Terminal;
+    let mut terminal = Terminal {
+        selection: Selection::from_env(),
+    };
     let mut out = io::BufWriter::new(io::stdout());
     queue!(
         out,
@@ -89,10 +87,23 @@ fn run(path: &Path) -> io::Result<()> {
         EnableBracketedPaste,
         SetCursorStyle::BlinkingBar
     )?;
+    // Push without querying: older terminals ignore the CSI sequence. The
+    // alternate screen has its own Kitty keyboard stack; pop before leaving.
+    #[cfg(not(windows))]
+    queue!(
+        out,
+        event::PushKeyboardEnhancementFlags(
+            event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                | event::KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+        )
+    )?;
     enable_mouse(&mut out)?;
+    terminal.selection.begin(&mut out)?;
     loop {
         if editor.snapshot_ready() {
-            out.write_all(snapshot(&editor.doc.text[editor.doc.selection()]).as_bytes())?;
+            terminal
+                .selection
+                .update(&mut out, &editor.doc.text[editor.doc.selection()])?;
             editor.selection_changed = false;
         }
         let pending = view.draw(&mut editor, &name, &mut syntax, dark, &mut out)?;
@@ -121,7 +132,7 @@ fn run(path: &Path) -> io::Result<()> {
                     view.reset();
                     editor.resize(w.max(1) as usize, h.saturating_sub(1).max(1) as usize);
                     if !editor.screen {
-                        out.write_all(START.as_bytes())?;
+                        terminal.selection.begin(&mut out)?;
                     }
                     Action::Draw
                 }
@@ -133,18 +144,17 @@ fn run(path: &Path) -> io::Result<()> {
         };
         match action {
             Action::Quit => break,
-            Action::ToggleMouse if editor.screen => queue!(out, Print(END), DisableMouseCapture)?,
-            Action::ToggleMouse => enable_mouse(&mut out)?,
+            Action::ToggleMouse if editor.screen => {
+                terminal.selection.end(&mut out)?;
+                queue!(out, DisableMouseCapture)?;
+            }
+            Action::ToggleMouse => {
+                enable_mouse(&mut out)?;
+                terminal.selection.begin(&mut out)?;
+            }
             Action::Osc52 => {
-                let selected = &editor.doc.text[editor.doc.selection()];
-                editor.message = if selected.is_empty() {
-                    "Nothing selected".into()
-                } else if selected.len() > LIMIT {
-                    "Selection > 1 MiB".into()
-                } else {
-                    write!(out, "\x1b]52;c;{}\x07", STANDARD.encode(selected))?;
-                    "OSC 52 sent · not confirmed".into()
-                };
+                editor.message =
+                    selection::copy(&mut out, &editor.doc.text[editor.doc.selection()])?.into();
             }
             _ => {}
         }
@@ -159,22 +169,11 @@ fn main() -> io::Result<()> {
         return Ok(());
     }
     if args.len() != 1 || args[0] == "--help" || args[0] == "-h" {
-        println!("Usage: ji FILE\nCtrl+S save · Ctrl+F find · Ctrl+C exit · F2 screen selection · F3 line numbers · F4 theme · F6 OSC 52 copy\nJI_THEME=light|dark · --licenses lists syntax credits");
+        println!("Usage: ji FILE\nCtrl+S save · Ctrl+F find · Ctrl+C exit · F2 screen selection · F3 line numbers · F4 theme · F6 OSC 52 copy · F7 menu\nJI_THEME=light|dark · TERM_SELECTION=1 enables application selection · --licenses lists syntax credits");
         return Ok(());
     }
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(io::Error::other("ji requires an interactive terminal"));
     }
     run(Path::new(&args[0]))
-}
-
-#[cfg(test)]
-mod protocol_tests {
-    use super::*;
-    #[test]
-    fn clipboard_protocol_is_bounded_and_not_an_osc52_write() {
-        assert_eq!(snapshot(""), "\x1b]777;ji;sel;\x07");
-        assert_eq!(snapshot("中\t\n"), "\x1b]777;ji;sel;5LitCQo=\x07");
-        assert_eq!(snapshot(&"x".repeat(LIMIT + 1)), "\x1b]777;ji;large\x07");
-    }
 }
