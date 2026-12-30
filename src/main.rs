@@ -164,6 +164,10 @@ fn run(path: &Path) -> io::Result<()> {
 
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.len() == 1 && matches!(args[0].to_str(), Some("--version" | "-V")) {
+        println!("ji {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if args.len() == 1 && args[0] == "--licenses" {
         print!("{}", two_face::acknowledgement::listing().to_md());
         return Ok(());

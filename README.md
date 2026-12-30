@@ -4,12 +4,34 @@
 
 在已经登录的终端里执行 `ji 文件名`。只打开一个 UTF-8 文件，不需要在本地再登录一次，也不需要在服务器上安装图形剪贴板工具。
 
+## 安装或升级
+
+无需 Rust 或管理员权限。通过 SSH 编辑文件时，在**远端服务器**的终端执行安装命令。
+
+**Linux / macOS**（x86_64、ARM64）
+
 ```sh
-cargo build --release --locked
-./target/release/ji README.md
+curl -fsSL https://github.com/ashawkey/ji/releases/latest/download/install.sh | sh
 ```
 
-要在别的工作目录运行，把 `target/release/ji` 放到远端 shell 的 `PATH`，或从此目录执行 `cargo install --path . --locked`（通常安装到 `~/.cargo/bin`）。
+默认安装到 `~/.local/bin/ji`。如果找不到命令，请将 `export PATH="$HOME/.local/bin:$PATH"` 加入 shell 配置并重新打开终端，或直接运行 `~/.local/bin/ji`。
+
+**Windows PowerShell**（x64、ARM64）
+
+```powershell
+irm https://raw.githubusercontent.com/ashawkey/ji/main/install.ps1 | iex
+```
+
+默认安装到 `%LOCALAPPDATA%\Programs\ji`，并加入用户 `PATH`。推荐在 Windows Terminal 中使用。
+
+```sh
+ji --version
+ji README.md
+```
+
+脚本会按平台下载预编译程序，对照发布页的 `SHA256SUMS` 校验后再安装。重复执行即可升级。可通过环境变量 `JI_INSTALL_DIR` 自定义目录、`JI_VERSION` 指定版本（如 `v0.1.0`）。
+
+也可以在 [GitHub Releases](https://github.com/ashawkey/ji/releases/latest) 手动下载 `ji-系统-架构`（Windows 带 `.exe`），重命名为 `ji` 或 `ji.exe` 放入 `PATH`。Linux 和 macOS 请执行 `chmod +x ji`。`aarch64` 对应 ARM64，包括 Apple Silicon。
 
 ## 编辑视图
 
@@ -49,9 +71,25 @@ cargo build --release --locked
 
 SSH 通常不会转发这个变量。仅当本机终端已支持该扩展时，才在远端执行 `TERM_SELECTION=1 ji 文件名`。tmux、screen 等可能过滤扩展。选区会进入终端输出和可能的回放；与他人共享终端时，可用 `TERM_SELECTION=0 ji 文件名` 禁用选区同步。
 
-## 测试
+## 从源码构建与测试
+
+仅从源码构建需要 Rust 稳定版：
 
 ```sh
+cargo build --release --locked
+./target/release/ji --version
 cargo test --locked
 cargo build --locked && python3 tests/pty.py  # Linux：真实 PTY 鼠标、协议、保存和终端恢复
 ```
+
+## 发布
+
+推送 `main` 或手动运行 [Release 工作流](https://github.com/ashawkey/ji/actions/workflows/release.yml) 仅构建、测试和校验，不发布。发布新版本时，更新 `Cargo.toml` 和 `Cargo.lock`，推送提交并确认工作流通过，再推送对应标签：
+
+```sh
+version=$(cargo pkgid | sed 's/.*[#@]//')
+git tag "v$version"
+git push origin "v$version"
+```
+
+只有与包版本匹配的 `vX.Y.Z` 标签才会发布。六个平台的构建和安装测试全部通过后，工作流自动创建 GitHub Release，附带二进制文件、安装脚本和校验清单。
