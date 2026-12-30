@@ -10,9 +10,13 @@ use crossterm::event::{
 };
 
 fn sample(text: &str) -> Editor {
+    sample_at_width(text, 12)
+}
+
+fn sample_at_width(text: &str, width: usize) -> Editor {
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), text).unwrap();
-    Editor::new(Document::open(file.path()).unwrap(), 12, 3)
+    Editor::new(Document::open(file.path()).unwrap(), width, 3)
 }
 
 fn ctrl(c: char) -> KeyEvent {
@@ -28,6 +32,84 @@ fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
 }
 fn selected(e: &Editor) -> &str {
     &e.doc.text[e.doc.selection()]
+}
+
+#[test]
+fn gutter_tracks_total_width_and_remembers_the_user_setting() {
+    let mut e = sample_at_width("", 26);
+    assert_eq!((e.gutter, e.layout.width), (5, 21));
+    e.resize(25, 3);
+    assert_eq!((e.gutter, e.layout.width), (0, 25));
+    e.resize(26, 3);
+    assert_eq!(e.key(KeyCode::F(2).into()), Action::ToggleMouse);
+    assert!(e.screen);
+    assert_eq!((e.gutter, e.layout.width), (0, 26));
+    e.resize(60, 3);
+    assert_eq!((e.gutter, e.layout.width), (0, 60));
+    e.key(KeyCode::F(2).into());
+    assert_eq!((e.gutter, e.layout.width), (5, 55));
+    assert_eq!(e.key(KeyCode::F(3).into()), Action::Draw);
+    e.key(KeyCode::F(2).into());
+    e.key(KeyCode::F(2).into());
+    e.resize(40, 3);
+    assert_eq!((e.gutter, e.layout.width), (0, 40));
+    e.key(KeyCode::F(3).into());
+    assert_eq!((e.gutter, e.layout.width), (5, 35));
+}
+
+#[test]
+fn gutter_counts_logical_lines_including_a_trailing_empty_line() {
+    let text = "12345678901234567890\n".repeat(98);
+    let mut e = sample_at_width(&text, 26);
+    e.mouse(mouse(ScrollDown, 0, 0));
+    e.mouse(mouse(Down(Left), 5, 0));
+    e.mouse(mouse(Up(Left), 5, 0));
+    assert_eq!((e.gutter, e.layout.rows.len()), (5, 99));
+    e.key(KeyCode::Enter.into());
+    assert_eq!((e.gutter, e.layout.width), (6, 20));
+    assert_eq!(e.layout.rows.len(), 198);
+    assert_eq!(e.layout.rows[e.top].number, 4);
+    e.key(ctrl('z'));
+    assert_eq!((e.gutter, e.layout.width), (5, 21));
+    assert_eq!(e.doc.text, text);
+    e.key(ctrl('y'));
+    assert_eq!((e.gutter, e.layout.width), (6, 20));
+}
+
+#[test]
+fn scrolled_reflow_keeps_the_top_source_line_not_the_offscreen_cursor() {
+    let mut e = sample_at_width(&"123456789012345678901\n".repeat(12), 26);
+    e.mouse(mouse(ScrollDown, 0, 0));
+    assert_eq!(e.layout.rows[e.top].number, 2); // continuation row
+    for key in [2, 2, 3, 3] {
+        e.key(KeyCode::F(key).into());
+        assert_eq!(e.layout.rows[e.top].number, 2);
+    }
+    e.resize(12, 3);
+    assert_eq!(e.layout.rows[e.top].number, 2);
+    e.resize(50, 3);
+    assert_eq!(e.layout.rows[e.top].number, 2);
+    assert_eq!(e.doc.cursor, 0);
+}
+
+#[test]
+fn gutter_drag_selects_whole_wrapped_lines_in_both_directions() {
+    let mut e = sample_at_width("first\n12345678901234567890中文\nlast", 26);
+    e.resize(26, 4);
+    e.mouse(mouse(Down(Left), 4, 2));
+    assert_eq!(selected(&e), "12345678901234567890中文\n");
+    e.mouse(mouse(Drag(Left), 10, 0));
+    assert_eq!(selected(&e), "first\n12345678901234567890中文\n");
+    e.mouse(mouse(Up(Left), 10, 3));
+    assert_eq!(selected(&e), "12345678901234567890中文\nlast");
+
+    // A drag starting on code remains character-based even inside the gutter.
+    e.mouse(mouse(Down(Left), 7, 2));
+    e.mouse(mouse(Up(Left), 0, 2));
+    assert_eq!(selected(&e), "中");
+    e.mouse(mouse(Down(Left), 5, 1));
+    e.mouse(mouse(Up(Left), 7, 2));
+    assert_eq!(selected(&e), "12345678901234567890中");
 }
 
 #[test]

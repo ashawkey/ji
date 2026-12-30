@@ -123,8 +123,12 @@ impl Layout {
         Self { rows, width }
     }
 
+    pub fn row_at(&self, pos: usize) -> usize {
+        self.rows.partition_point(|row| row.range.start <= pos) - 1
+    }
+
     pub fn locate(&self, text: &str, pos: usize) -> (usize, usize) {
-        let y = self.rows.partition_point(|row| row.range.start <= pos) - 1;
+        let y = self.row_at(pos);
         let x = text[self.rows[y].range.start..pos]
             .graphemes(true)
             .fold(0, |col, g| col + glyph(g, col).1);

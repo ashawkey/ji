@@ -15,6 +15,8 @@ pub struct Document {
     pub text: String,
     pub cursor: usize,
     pub anchor: usize,
+    // Earliest changed byte since the last syntax pass, including undo/redo.
+    pub changed_from: Option<usize>,
     path: PathBuf,
     disk: Option<String>, // Exact bytes for conflict detection, not part of history.
     crlf: bool,
@@ -39,6 +41,7 @@ impl Document {
             text: raw.replace("\r\n", "\n"),
             cursor: 0,
             anchor: 0,
+            changed_from: None,
             path: path.to_owned(),
             disk,
             crlf,
@@ -82,6 +85,7 @@ impl Document {
         self.applied -= 1;
         let edit = &self.history[self.applied];
         let start = edit.cursor.min(edit.anchor);
+        self.changed_from = Some(self.changed_from.unwrap_or(start).min(start));
         self.text
             .replace_range(start..start + edit.inserted.len(), &edit.removed);
         self.cursor = edit.cursor;
@@ -93,6 +97,7 @@ impl Document {
             return;
         };
         let start = edit.cursor.min(edit.anchor);
+        self.changed_from = Some(self.changed_from.unwrap_or(start).min(start));
         self.text
             .replace_range(start..start + edit.removed.len(), &edit.inserted);
         self.cursor = start + edit.inserted.len();

@@ -14,12 +14,14 @@ struct Drag {
 pub struct Editor {
     pub doc: Document,
     pub layout: Layout,
+    pub gutter: usize,
     pub top: usize,
     pub height: usize,
     pub message: String,
     pub query: Option<String>,
     pub screen: bool,
     pub selection_changed: bool,
+    line_numbers: bool,
     quit_pending: bool,
     goal: Option<usize>,
     last_click: Option<(Instant, usize, u8)>,
@@ -35,10 +37,20 @@ pub enum Action {
     Osc52,
 }
 
+fn gutter_width(width: usize, lines: usize, enabled: bool) -> usize {
+    if enabled && width >= 26 {
+        (lines.ilog10() as usize + 1).max(2) + 3
+    } else {
+        0
+    }
+}
+
 impl Editor {
     pub fn new(doc: Document, width: usize, height: usize) -> Self {
+        let gutter = gutter_width(width, doc.text.matches('\n').count() + 1, true);
         Self {
-            layout: Layout::new(&doc.text, width),
+            layout: Layout::new(&doc.text, width - gutter),
+            gutter,
             doc,
             top: 0,
             height,
@@ -46,6 +58,7 @@ impl Editor {
             query: None,
             screen: false,
             selection_changed: false,
+            line_numbers: true,
             quit_pending: false,
             goal: None,
             last_click: None,
@@ -54,17 +67,34 @@ impl Editor {
     }
 
     pub fn resize(&mut self, width: usize, height: usize) {
+        let cursor = self.layout.row_at(self.doc.cursor);
+        let visible = (self.top..self.top + self.height).contains(&cursor);
         self.height = height;
-        if width != self.layout.width {
-            self.layout = Layout::new(&self.doc.text, width);
+        let lines = self.layout.rows.last().unwrap().number;
+        self.gutter = gutter_width(width, lines, self.line_numbers && !self.screen);
+        if width - self.gutter != self.layout.width {
+            self.reflow(width - self.gutter);
+        }
+        // Don't jump back to the caret after the user has scrolled away.
+        if visible {
+            self.reveal();
+        } else {
+            self.scroll(0);
         }
         self.drag = None;
+        self.last_click = None;
         self.selection_changed = true;
-        self.reveal();
+    }
+
+    fn reflow(&mut self, width: usize) {
+        let start = self.layout.rows[self.top].range.start;
+        self.layout = Layout::new(&self.doc.text, width);
+        self.top = self.layout.row_at(start);
+        self.goal = None;
     }
 
     fn reveal(&mut self) {
-        let y = self.layout.locate(&self.doc.text, self.doc.cursor).0;
+        let y = self.layout.row_at(self.doc.cursor);
         self.top = self
             .top
             .min(self.layout.rows.len().saturating_sub(self.height))
@@ -80,8 +110,10 @@ impl Editor {
     }
 
     fn edited(&mut self) {
-        self.layout = Layout::new(&self.doc.text, self.layout.width);
-        self.goal = None;
+        let width = self.layout.width + self.gutter;
+        let lines = self.doc.text.matches('\n').count() + 1;
+        self.gutter = gutter_width(width, lines, self.line_numbers && !self.screen);
+        self.reflow(width - self.gutter);
         self.selection_changed = true;
         self.reveal();
     }
@@ -169,6 +201,17 @@ impl Editor {
             self.selection_changed = true;
             return Action::Draw;
         }
+        if matches!(key.code, F(2) | F(3)) {
+            let action = if key.code == F(2) {
+                self.screen = !self.screen;
+                Action::ToggleMouse
+            } else {
+                self.line_numbers = !self.line_numbers;
+                Action::Draw
+            };
+            self.resize(self.layout.width + self.gutter, self.height);
+            return action;
+        }
         if let Some(query) = &mut self.query {
             match key.code {
                 Esc => {
@@ -192,11 +235,6 @@ impl Editor {
         }
         let text = &self.doc.text;
         let target = match key.code {
-            F(2) => {
-                self.screen = !self.screen;
-                self.selection_changed = true;
-                return Action::ToggleMouse;
-            }
             F(6) => return Action::Osc52,
             Char('z' | 'y') if ctrl => {
                 if key.code == Char('y') || shift {
@@ -269,14 +307,15 @@ impl Editor {
         let Some(row) = self.layout.rows.get(self.top + y) else {
             return text.len()..text.len();
         };
-        let pos = row.hit(text, x).start;
-        match clicks {
-            2 => word(text, pos),
-            3 => {
-                let r = line(text, pos);
-                r.start..(r.end + 1).min(text.len())
-            }
-            _ => pos..pos,
+        if clicks == 3 {
+            let r = line(text, row.range.start);
+            return r.start..(r.end + 1).min(text.len());
+        }
+        let pos = row.hit(text, x.saturating_sub(self.gutter)).start;
+        if clicks == 2 {
+            word(text, pos)
+        } else {
+            pos..pos
         }
     }
 
@@ -320,16 +359,22 @@ impl Editor {
                 self.message.clear();
                 self.quit_pending = false;
                 self.goal = None;
-                let pos = self.hit(x, y, 1).start;
-                let clicks = match self.last_click {
-                    Some((at, old, n))
-                        if pos == old && at.elapsed() < Duration::from_millis(400) =>
-                    {
-                        n % 3 + 1
-                    }
-                    _ => 1,
+                let clicks = if x < self.gutter {
+                    self.last_click = None;
+                    3
+                } else {
+                    let pos = self.hit(x, y, 1).start;
+                    let clicks = match self.last_click {
+                        Some((at, old, n))
+                            if pos == old && at.elapsed() < Duration::from_millis(400) =>
+                        {
+                            n % 3 + 1
+                        }
+                        _ => 1,
+                    };
+                    self.last_click = Some((Instant::now(), pos, clicks));
+                    clicks
                 };
-                self.last_click = Some((Instant::now(), pos, clicks));
                 let origin = self.hit(x, y, clicks);
                 self.select(origin.start, origin.end);
                 self.drag = Some(self::Drag {
