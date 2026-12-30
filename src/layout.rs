@@ -34,9 +34,13 @@ pub fn word(text: &str, pos: usize) -> Range<usize> {
 
 // Never forward control characters from the file, path or pasted text to the terminal.
 pub fn glyph(g: &str, col: usize) -> (&str, usize) {
+    cell(g, col, 4)
+}
+
+pub fn cell(g: &str, col: usize, tabsize: usize) -> (&str, usize) {
     if g == "\t" {
-        let width = 4 - col % 4;
-        return (&"    "[..width], width);
+        let width = tabsize - col % tabsize;
+        return (&"                                "[..width], width);
     }
     // xterm's Unicode11 provider adds codepoint widths even inside a ZWJ cluster.
     // Keep the cluster indivisible during navigation and selection.
@@ -66,13 +70,14 @@ pub fn clipped(text: &str, width: usize) -> (String, usize) {
 pub struct Row {
     pub range: Range<usize>,
     pub number: usize,
+    tabsize: usize,
 }
 
 impl Row {
     pub fn hit(&self, text: &str, x: usize) -> Range<usize> {
         let mut col = 0;
         for (offset, g) in text[self.range.clone()].grapheme_indices(true) {
-            col += glyph(g, col).1;
+            col += cell(g, col, self.tabsize).1;
             if col > x {
                 let start = self.range.start + offset;
                 return start..start + g.len();
@@ -86,11 +91,36 @@ impl Row {
 pub struct Layout {
     pub rows: Vec<Row>,
     pub width: usize,
+    pub wrap: bool,
+    pub tabsize: usize,
 }
 
 impl Layout {
+    #[cfg(test)]
     pub fn new(text: &str, width: usize) -> Self {
+        Self::configured(text, width, true, 4)
+    }
+
+    pub fn configured(text: &str, width: usize, wrap: bool, tabsize: usize) -> Self {
         let mut rows = Vec::new();
+        if !wrap {
+            let mut start = 0;
+            for (i, line) in text.split('\n').enumerate() {
+                let end = start + line.len();
+                rows.push(Row {
+                    range: start..end,
+                    number: i + 1,
+                    tabsize,
+                });
+                start = end + 1;
+            }
+            return Self {
+                rows,
+                width,
+                wrap,
+                tabsize,
+            };
+        }
         let (mut start, mut col, mut number) = (0, 0, 1);
         // Leave one cell for the insertion cursor on a full line.
         for (pos, g) in text.grapheme_indices(true) {
@@ -98,19 +128,21 @@ impl Layout {
                 rows.push(Row {
                     range: start..pos,
                     number,
+                    tabsize,
                 });
                 number += 1;
                 start = pos + g.len();
                 col = 0;
             } else {
-                let len = glyph(g, col).1;
+                let len = cell(g, col, tabsize).1;
                 if col != 0 && col + len >= width {
                     rows.push(Row {
                         range: start..pos,
                         number,
+                        tabsize,
                     });
                     start = pos;
-                    col = glyph(g, 0).1;
+                    col = cell(g, 0, tabsize).1;
                 } else {
                     col += len;
                 }
@@ -119,8 +151,14 @@ impl Layout {
         rows.push(Row {
             range: start..text.len(),
             number,
+            tabsize,
         });
-        Self { rows, width }
+        Self {
+            rows,
+            width,
+            wrap,
+            tabsize,
+        }
     }
 
     pub fn row_at(&self, pos: usize) -> usize {
@@ -131,7 +169,7 @@ impl Layout {
         let y = self.row_at(pos);
         let x = text[self.rows[y].range.start..pos]
             .graphemes(true)
-            .fold(0, |col, g| col + glyph(g, col).1);
+            .fold(0, |col, g| col + cell(g, col, self.tabsize).1);
         (y, x)
     }
 

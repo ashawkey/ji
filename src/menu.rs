@@ -1,18 +1,11 @@
+use crate::command::Command;
 use crossterm::event::KeyCode;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Item {
-    Copy,
-    Paste,
-    SelectAll,
-    Screen,
-}
-
-pub const ITEMS: [(Item, &str, &str); 4] = [
-    (Item::Copy, "Copy", "F6"),
-    (Item::Paste, "Paste…", ""),
-    (Item::SelectAll, "Select All", "^A"),
-    (Item::Screen, "Screen Copy", "F2"),
+pub const ITEMS: [(Command, &str, &str); 4] = [
+    (Command::Copy, "Copy", "^K"),
+    (Command::Paste, "Paste…", ""),
+    (Command::SelectAll, "Select All", "^A"),
+    (Command::Screen, "Screen Copy", ""),
 ];
 
 #[derive(Clone, Copy)]
@@ -37,11 +30,13 @@ impl Menu {
         })
     }
 
-    pub fn click(self, x: usize, y: usize) -> Option<Item> {
+    pub fn click(self, x: usize, y: usize) -> Option<Command> {
         if !(self.x..self.x + self.width).contains(&x) {
             return None;
         }
-        ITEMS.get(y.checked_sub(self.y)?).map(|entry| entry.0)
+        ITEMS
+            .get(y.checked_sub(self.y)?)
+            .map(|entry| entry.0.clone())
     }
 
     pub fn navigate(&mut self, key: KeyCode) {
