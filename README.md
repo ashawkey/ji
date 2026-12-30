@@ -8,10 +8,10 @@
 
 无需 Rust 或管理员权限。通过 SSH 编辑文件时，在**远端服务器**的终端执行安装命令。
 
-**Linux / macOS**（x86_64、ARM64）
+**Linux / macOS**（x86_64、ARM64；Bash 或 Zsh）
 
 ```sh
-curl -fsSL https://github.com/ashawkey/ji/releases/latest/download/install.sh | sh
+(set -o pipefail; curl -fsSL https://github.com/ashawkey/ji/releases/latest/download/install.sh | sh)
 ```
 
 默认安装到 `~/.local/bin/ji`。如果找不到命令，请将 `export PATH="$HOME/.local/bin:$PATH"` 加入 shell 配置并重新打开终端，或直接运行 `~/.local/bin/ji`。
@@ -22,7 +22,7 @@ curl -fsSL https://github.com/ashawkey/ji/releases/latest/download/install.sh | 
 irm https://raw.githubusercontent.com/ashawkey/ji/main/install.ps1 | iex
 ```
 
-默认安装到 `%LOCALAPPDATA%\Programs\ji`，并加入用户 `PATH`。推荐在 Windows Terminal 中使用。
+默认安装到 `%LOCALAPPDATA%\Programs\ji`，并加入用户 `PATH`。推荐在 Windows Terminal 中使用。如果新窗口还找不到 `ji`，请重启终端应用或重新登录。
 
 ```sh
 ji --version
@@ -92,4 +92,4 @@ git tag "v$version"
 git push origin "v$version"
 ```
 
-只有与包版本匹配的 `vX.Y.Z` 标签才会发布。六个平台的构建和安装测试全部通过后，工作流自动创建 GitHub Release，附带二进制文件、安装脚本和校验清单。
+只有与包版本匹配的 `vX.Y.Z` 标签才会发布。六个平台的构建和安装检查全部通过后，工作流自动创建 GitHub Release，附带二进制文件、安装脚本和校验清单。macOS ARM64 在 Intel Mac 上交叉编译，验证架构、签名和安装文件，不在该 runner 上执行 ARM 程序。

@@ -26,7 +26,8 @@ jobs:
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             asset: ji-macos-x86_64
-          - runner: macos-15
+          # Build both slices on Intel; hosted ARM Macs can be capacity-limited.
+          - runner: macos-15-intel
             target: aarch64-apple-darwin
             asset: ji-macos-aarch64
           - runner: windows-2025
@@ -42,19 +43,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build and test on the target architecture
+      - name: Build and run native tests
         shell: bash
         run: |
           rustup toolchain install stable --profile minimal --target "$TARGET" --no-self-update
           # Statically link Linux builds to run on older distributions and Alpine.
           if [[ $TARGET == *-musl ]]; then export RUSTFLAGS='-C linker=rust-lld'; fi
-          cargo +stable test --release --target "$TARGET" --locked
+          if [[ $TARGET == aarch64-apple-darwin ]]; then
+            cargo +stable test --release --target "$TARGET" --locked --no-run
+          else
+            cargo +stable test --release --target "$TARGET" --locked
+          fi
           cargo +stable build --release --target "$TARGET" --locked
           mkdir dist
           binary=ji
           if [[ $RUNNER_OS == Windows ]]; then binary=ji.exe; fi
           cp "target/$TARGET/release/$binary" "dist/$ASSET"
-          "dist/$ASSET" --version
+          if [[ $TARGET != aarch64-apple-darwin ]]; then "dist/$ASSET" --version; fi
       - name: Test the terminal interface
         if: matrix.target == 'x86_64-unknown-linux-musl'
         run: |
@@ -65,8 +70,24 @@ jobs:
         shell: bash
         run: |
           (cd dist && shasum -a 256 "$ASSET" > SHA256SUMS)
+          if [[ $TARGET == aarch64-apple-darwin ]]; then
+            # Exercise the Apple Silicon installer path without executing ARM code.
+            mkdir "$RUNNER_TEMP/arm64"
+            cat > "$RUNNER_TEMP/arm64/uname" <<'SH'
+          #!/bin/sh
+          if [ "$1" = -m ]; then echo arm64; else exec /usr/bin/uname "$@"; fi
+          SH
+            chmod +x "$RUNNER_TEMP/arm64/uname"
+            export PATH="$RUNNER_TEMP/arm64:$PATH"
+          fi
           JI_ASSET_DIR="$PWD/dist" JI_INSTALL_DIR="$RUNNER_TEMP/bin" sh install.sh
-          "$RUNNER_TEMP/bin/ji" --version
+          if [[ $TARGET == aarch64-apple-darwin ]]; then
+            cmp "dist/$ASSET" "$RUNNER_TEMP/bin/ji"
+            lipo "$RUNNER_TEMP/bin/ji" -verify_arch arm64
+            codesign --verify "$RUNNER_TEMP/bin/ji"
+          else
+            "$RUNNER_TEMP/bin/ji" --version
+          fi
       - name: Test the PowerShell installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -117,7 +138,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "ji $GITHUB_REF_NAME" --generate-notes --notes "$(cat <<'NOTES'
           **Linux / macOS**
           ```sh
-          curl -fsSL https://github.com/ashawkey/ji/releases/latest/download/install.sh | sh
+          (set -o pipefail; curl -fsSL https://github.com/ashawkey/ji/releases/latest/download/install.sh | sh)
           ```
           **Windows PowerShell**
           ```powershell
