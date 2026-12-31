@@ -1,10 +1,9 @@
-# ji · 字
+# ji
 
 **A single-file text editor for your terminal, locally or over SSH.**
 
 Run `ji palette.py` in the shell you're already using. Start typing, drag to select text,
 and press `Ctrl+S` to save. Press `Ctrl+P` for commands or `Ctrl+C` to quit.
-The name *ji* comes from 字 (じ), the Japanese word for a written character.
 
 **[Website](https://ashawkey.github.io/ji/) · [Releases](https://github.com/ashawkey/ji/releases/latest) · [中文手册](docs/guide.zh-CN.md) · [Design](DESIGN.md)**
 
