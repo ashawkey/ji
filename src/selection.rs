@@ -91,6 +91,42 @@ impl Selection {
     }
 }
 
+// Only called on an explicit paste. The SSH server's clipboard is not the
+// user's clipboard; leave remote paste to the terminal instead.
+pub fn clipboard_text() -> Option<String> {
+    if env::var_os("SSH_TTY").is_some() || env::var_os("SSH_CONNECTION").is_some() {
+        return None;
+    }
+    #[cfg(windows)]
+    return clipboard_win::get_clipboard_string().ok();
+    #[cfg(not(windows))]
+    {
+        fn read(program: &str, args: &[&str]) -> Option<String> {
+            let output = std::process::Command::new(program)
+                .args(args)
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            String::from_utf8(output.stdout).ok()
+        }
+        #[cfg(target_os = "macos")]
+        return read("/usr/bin/pbpaste", &[]);
+        #[cfg(not(target_os = "macos"))]
+        {
+            if env::var_os("WAYLAND_DISPLAY").is_some() {
+                if let Some(text) = read("wl-paste", &["--no-newline", "--type", "text"]) {
+                    return Some(text);
+                }
+            }
+            env::var_os("DISPLAY")?;
+            read("xclip", &["-selection", "clipboard", "-out"])
+                .or_else(|| read("xsel", &["--clipboard", "--output"]))
+        }
+    }
+}
+
 // Standard terminal copy is an explicit user action, independent of the
 // extension. OSC 52 doesn't confirm that the host accepted the write.
 pub fn copy(out: &mut impl Write, text: &str) -> io::Result<&'static str> {

@@ -219,7 +219,7 @@ def check_copy_menu(master, path, profile=b''):
     for key in (b'\033[99;6u', b'\033[99;9u'):
         os.write(master, key)
         output += expect(master, copy, SHOW)
-    # Menu, Down, Enter: prompt for a user paste, never query the clipboard.
+    # Without a desktop clipboard the menu offers terminal paste instead.
     output += command(master, b'menu', b'Screen Copy', RESET)
     os.write(master, b'\033[B\r')
     output += expect(master, b'Paste with', SHOW)
@@ -230,6 +230,53 @@ def check_copy_menu(master, path, profile=b''):
     output += expect(master, b'\033[?1049l')
     assert b'\033[<1u' in output and output.count(b'\033]52;') == 5
     check_profile(output, profile)
+
+
+def check_paste(master, path):
+    original = path.read_bytes()
+    expect(master, SHOW)
+    clip = path.parent / 'clipboard'
+    marker = path.parent / 'read'
+    text = 'if x {\n\t猫\n\t  dog\n\tfox\n}\n'.encode()
+    clip.write_bytes(text.replace(b'\n', b'\r\n'))
+    # Click the second row of the built-in menu with the whole file selected.
+    os.write(master, b'\x01\033[<2;16;3M\033[<2;16;3m')
+    expect(master, b'Screen Copy', RESET)
+    assert not marker.exists()
+    key(master, b'\033[<0;17;4M\033[<0;17;4m\x13', b'Saved')
+    assert path.read_bytes() == text and marker.read_bytes() == b'x'
+    key(master, b'\x1a\x13', b'Saved')
+    assert path.read_bytes() == original
+    # A forwarded Ctrl+Shift+V reads fresh text; terminal paste never does.
+    clip.write_bytes(b'new')
+    key(master, b'\033[118;6u\x13', b'Saved')
+    assert path.read_bytes() == b'new' and marker.read_bytes() == b'xx'
+    for data in (b'\033[200~' + text + b'\033[201~', text.replace(b'\n', b'\r'), text):
+        key(master, b'\x01' + data + b'\x13', b'Saved')
+        assert path.read_bytes() == text and marker.read_bytes() == b'xx'
+        key(master, b'\x1a\x13', b'Saved')
+        assert path.read_bytes() == b'new'
+    key(master, b'\x01  x\ry\x13', b'Saved')
+    assert path.read_bytes() == b'  x\ny'
+    # A burst spanning multiple lines in a prompt must not execute the first.
+    key(master, b'\x10quit\rmore', PROMPT + b'quit ')
+    key(master, b'\033', b'Ln 2, Col 2')
+    os.write(master, b'\x03')
+
+
+def check_new(master, path):
+    expect(master, SHOW)
+    assert not path.exists()
+    key(master, b'\x13', b'Saved')
+    assert path.read_bytes() == b''
+    key(master, b'hello\x13', b'Saved')
+    assert path.read_bytes() == b'hello'
+    # A normal Enter followed by a character is not a multiline paste.
+    key(master, b'{\rx\x13', b'Saved')
+    assert path.read_bytes() == b'hello{\n    x'
+    key(master, b'\x01\r\t\x13', b'Saved')
+    assert path.read_bytes() == b'\n    '
+    os.write(master, b'\x03')
 
 
 def check_profile(output, profile):
@@ -462,10 +509,22 @@ def controlling_tty():
 def run(*checks, selection=None, right_click=None, args=(), suffix='', text='中文\tcode\nsecond line\n'):
     with tempfile.TemporaryDirectory() as root:
         path = Path(root).resolve() / 'file.txt'
-        path.write_text(text, encoding='utf-8')
-        argv = [Path('target/debug/ji').absolute(), *args, str(path) + suffix]
+        if text is not None:
+            path.write_text(text, encoding='utf-8')
+        name = path.name if text is None else str(path)
+        argv = [Path('target/debug/ji').absolute(), *args, name + suffix]
         env = os.environ.copy()
         env['HOME'] = str(path.parent)
+        # Never read the machine's clipboard in a test.
+        env.pop('DISPLAY', None)
+        env.pop('WAYLAND_DISPLAY', None)
+        if check_paste in checks:
+            env.pop('SSH_CONNECTION', None)
+            env.pop('SSH_TTY', None)
+            env.update(WAYLAND_DISPLAY='test', PATH=root)
+            helper = path.parent / 'wl-paste'
+            helper.write_text('#!/bin/sh\nprintf x >> read\n/bin/cat clipboard\n')
+            helper.chmod(0o700)
         env.pop('JI_THEME', None)
         env.pop('TERM_SELECTION', None)
         env.pop('JI_RIGHT_CLICK_MENU', None)
@@ -493,6 +552,8 @@ def run(*checks, selection=None, right_click=None, args=(), suffix='', text='中
                 os.close(slave)
 
 
+run(check_new, text=None)
+run(check_paste)
 run(check_default, text='中文\tcode\n' * 24)
 run(partial(check_copy_menu, profile=PROFILE))
 run(partial(check_host_menu, profile=KEYS), right_click='0')

@@ -89,6 +89,7 @@ pub enum Action {
     Quit,
     ToggleMouse,
     Osc52,
+    Paste,
 }
 
 fn gutter_width(width: usize, lines: usize, enabled: bool) -> usize {
@@ -271,7 +272,13 @@ impl Editor {
                 self.reveal();
             }
             Input::Editing if self.readonly => self.notice("Read only"),
-            Input::Editing => self.replace(&text.replace("\r\n", "\n").replace('\r', "\n")),
+            Input::Editing => {
+                let whole_file = self.doc.selection() == (0..self.doc.text.len());
+                self.replace(&text.replace("\r\n", "\n").replace('\r', "\n"));
+                if whole_file || first.len() != text.len() {
+                    self.refresh_indent();
+                }
+            }
             _ => {}
         }
     }
@@ -314,7 +321,10 @@ impl Editor {
         }
         match cmd {
             Copy => return Action::Osc52,
-            Paste => self.notice("Paste with Cmd+V or Ctrl+Shift+V"),
+            Paste if self.readonly && matches!(self.input, Input::Editing) => {
+                self.notice("Read only")
+            }
+            Paste => return Action::Paste,
             Menu => {
                 let (y, x) = self.layout.locate(&self.doc.text, self.doc.cursor);
                 return self.open_menu(
@@ -369,6 +379,7 @@ impl Editor {
                 } else {
                     self.doc.redo();
                 }
+                self.refresh_indent();
                 self.edited();
                 if self.screen && !self.doc.extra.is_empty() {
                     return self.toggle_screen();
@@ -651,6 +662,18 @@ impl Editor {
             self.selection_changed = true;
             return Action::Draw;
         }
+        // Legacy terminals may send Ctrl+Shift+V as plain Ctrl+V.
+        if matches!(key.code, Char('v' | 'V'))
+            && (command || ctrl)
+            && !key.modifiers.contains(KeyModifiers::ALT)
+        {
+            if matches!(self.input, Input::Commands(_) | Input::Pick(_)) {
+                return Action::Paste;
+            }
+            if matches!(self.input, Input::Editing | Input::Find(_)) {
+                return self.execute(Command::Paste);
+            }
+        }
         if !matches!(self.input, Input::Editing | Input::Find(_)) {
             return self.popup_key(key);
         }
@@ -675,7 +698,6 @@ impl Editor {
             if command || (ctrl && (shift || c.is_ascii_uppercase())) {
                 match letter {
                     'c' => return self.execute(Command::Copy),
-                    'v' => return self.execute(Command::Paste),
                     'z' if shift || c.is_ascii_uppercase() => {
                         key = KeyEvent::new(Char('y'), KeyModifiers::CONTROL)
                     }

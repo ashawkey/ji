@@ -9,35 +9,51 @@ fn leading(s: &str) -> &str {
 }
 
 pub fn detect(text: &str) -> String {
-    let (mut tabs, mut spaces, mut previous) = (0, 0, 0);
+    let (mut tabs, mut spaces) = (0, 0);
+    let mut previous = None;
+    let mut shallowest = usize::MAX;
     let mut steps = [0; 9];
-    for s in text.lines().take(512) {
+    // Long headers and blank lines shouldn't exhaust the indentation sample.
+    for s in text.lines().take(4096) {
+        if tabs + spaces == 512 {
+            break;
+        }
         let prefix = leading(s);
         if prefix.len() == s.len() {
             continue;
         }
         if prefix.starts_with('\t') {
             tabs += 1;
-            previous = 0;
+            previous = None;
         } else {
             let n = prefix.len();
             if n > 0 {
                 spaces += 1;
+                shallowest = shallowest.min(n);
             }
-            if n > previous && n - previous <= 8 {
-                steps[n - previous] += 1;
+            // A fragment may start nested. Only compare real neighbors, and
+            // favor increases since dedents can close several levels at once.
+            if let Some(last) = previous {
+                let step = n.abs_diff(last);
+                if (2..=8).contains(&step) {
+                    steps[step] += if n > last { 2 } else { 1 };
+                }
             }
-            previous = n;
+            previous = Some(n);
         }
     }
     if tabs > spaces {
         return "tab".into();
     }
-    // Prefer smaller steps on ties; a one-space alignment is weak evidence.
+    // The shallowest indent is a clue even when all lines have equal depth.
+    if (2..=8).contains(&shallowest) {
+        steps[shallowest] += 1;
+    }
+    // Prefer common widths on ties, then the smaller step.
     (2..=8)
         .rev()
         .filter(|&i| steps[i] > 0)
-        .max_by_key(|&i| steps[i])
+        .max_by_key(|&i| (steps[i], matches!(i, 2 | 4)))
         .unwrap_or(4)
         .to_string()
 }
@@ -416,6 +432,15 @@ mod tests {
         assert_eq!(detect("a\n  b\n    c\n    d\n    e"), "2");
         assert_eq!(detect("a\n    b\n        c"), "4");
         assert_eq!(detect("a\n\tb\n\t\tc\n  d"), "tab");
+        assert_eq!(detect("            a\n          b\n        c"), "2");
+        assert_eq!(detect("        work()\n    done()"), "4");
+        assert_eq!(detect("    child()\n  sibling()"), "2");
+        assert_eq!(detect("  a\n  b"), "2");
+        assert_eq!(detect("    a\n       aligned\n    b\n        c"), "4");
+        assert_eq!(
+            detect(&format!("{}root\n  body", "# header\n".repeat(600))),
+            "2"
+        );
     }
 
     #[test]

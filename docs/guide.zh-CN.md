@@ -29,7 +29,7 @@ ji --version
 ji README.md
 ```
 
-脚本会按平台下载预编译程序，对照发布页的 `SHA256SUMS` 校验后再安装。重复执行即可升级。可通过环境变量 `JI_INSTALL_DIR` 自定义目录、`JI_VERSION` 指定版本（如 `v0.3.0`）。
+脚本会按平台下载预编译程序，对照发布页的 `SHA256SUMS` 校验后再安装。重复执行即可升级。可通过环境变量 `JI_INSTALL_DIR` 自定义目录、`JI_VERSION` 指定版本（如 `v0.3.1`）。
 
 也可以在 [GitHub Releases](https://github.com/ashawkey/ji/releases/latest) 手动下载 `ji-系统-架构`（Windows 带 `.exe`），重命名为 `ji` 或 `ji.exe` 放入 `PATH`。Linux 和 macOS 请执行 `chmod +x ji`。`aarch64` 对应 ARM64，包括 Apple Silicon。
 
@@ -44,6 +44,8 @@ ji .                  # 浏览当前目录，选择文件
 ji -R app.log         # 锁定只读
 git diff | ji         # Unix：阅读管道输入
 ```
+
+文件不存在时，ji 打开空白缓冲区。首次按 **Ctrl+S** 会创建文件和缺少的父目录，即使没有输入内容也能保存空文件。
 
 只读时用 `h` / `j` / `k` / `l` 向左、下、上、右移动，`g` / `G` 跳到文首 / 文末，`q` 退出。按 `/` 查找，Esc 关闭查找后用 `n` / `N` 跳到下一个 / 上一个匹配。
 
@@ -93,7 +95,8 @@ remember: true
 设置名也是命令名：
 
 - `theme nord` 选择主题，可选 `dark`、`light`、`nord`、`dracula`、`gruvbox`、`solarized`、`monochrome`。`numbers relative` 显示相对行号，也可用 `on` / `off`。`language rust` 指定语言，`language auto` 恢复自动识别。
-- `indent 2` 用两个空格缩进（`auto`、`tab` 或 1–8）；`tabsize 4` 设置 Tab 显示宽度（1–16 列）；`scroll 3` 设置滚轮步长（1–100 行）。
+- 默认 `indent auto` 根据文件内容推断缩进（如 2 个空格、4 个空格或 Tab），没有线索时用 4 个空格。打开、重载文件和粘贴多行后会重新识别。可用 `indent 2`、`indent 4` 或 `indent tab` 手动指定（空格数支持 1–8）。
+- `tabsize 4` 只设置已有 Tab 字符的显示宽度（1–16 列）；`scroll 3` 设置滚轮步长（1–100 行）。
 - `wrap`、`guides`、`whitespace`、`highlight`、`autoindent`、`pairs`、`completion`、`status`、`remember` 用 `on` / `off` 控制，如 `wrap off`；YAML 中用 `true` / `false`。
 - `remember` 默认关闭。执行 `remember on` 后，切换文件或退出时将位置单独记入 `~/.ji-positions.yaml`，最多 100 条。显式指定的行列优先。
 
@@ -151,7 +154,7 @@ remember: true
 
 - **复制原文**：选中后按 **Ctrl+K**、执行 `copy` 或使用内置菜单的 **Copy**，通过 OSC 52 请求终端写入本机剪贴板，最多 1 MiB。终端可能禁用或限制写入，发送不代表复制成功。
 - **屏幕复制**：如果 OSC 52 不可用，执行 `screen`（或选 **Screen Copy**）暂停鼠标捕获并隐藏行号与缩进线。重新拖选可见文本后使用终端的复制功能，按 Esc 或再次执行 `screen` 恢复。屏幕选择可能改变 Tab 和折行。
-- **粘贴**：在终端使用 `⌘V` 或 `Ctrl+Shift+V`。内置菜单 **Paste…** 提示使用这些快捷键，不向本机请求剪贴板内容。支持 bracketed paste 的终端可原样插入多行文本并一次撤销。
+- **粘贴**：本地可直接点击 **Paste**、按 `Ctrl+V` 或执行 `paste`。Windows 使用系统剪贴板，macOS 使用 `pbpaste`，Linux 需要 `wl-paste`（Wayland）或 `xclip` / `xsel`（X11）。SSH 会话或无法读取剪贴板时，请用终端的 `⌘V` 或 `Ctrl+Shift+V`。直接粘贴和终端的 bracketed paste 都会保留原缩进，并可一次撤销。
 
 | 操作 | 命令 | 通用快捷键 | 终端转发组合键时也可用 |
 | --- | --- | --- | --- |

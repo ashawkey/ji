@@ -51,6 +51,8 @@ ji -R app.log         # Lock the session in read-only mode
 git diff | ji         # Read piped text (Unix); press q to quit
 ```
 
+For a new path, `Ctrl+S` creates the file and any missing parent directories, even if the buffer is empty.
+
 ji loads one UTF-8 file at a time into memory. Above 4 MiB, it turns off syntax highlighting,
 soft wrapping and word completion.
 
@@ -70,7 +72,8 @@ soft wrapping and word completion.
 | `Ctrl+Shift+\` | Jump to the matching bracket |
 | `Alt+←` / `Alt+→` | Go back / forward through jumps in this file |
 | `Ctrl+K` | Copy the selection to your local clipboard |
-| `⌘V` / `Ctrl+Shift+V` | Paste using your terminal |
+| `⌘V` / `Ctrl+Shift+V` | Paste using your terminal, including over SSH |
+| `Ctrl+V` / right-click → **Paste** | Paste from the local clipboard |
 | `Ctrl+P` | Open the command bar |
 | `Ctrl+C` | Quit; press again to discard unsaved edits, or `Esc` to cancel |
 
@@ -96,6 +99,10 @@ for ji's menu. No SSH environment forwarding is needed. If ji runs on Windows, u
 works with selections up to 1 MiB. If copying fails, run `screen` in the command bar, drag to
 select visible text again and use your terminal's copy shortcut. Press `Esc` to resume editing.
 
+Local paste uses the Windows clipboard, `pbpaste` on macOS, or `wl-paste` / `xclip` / `xsel`
+on Linux. Over SSH, use your terminal’s paste shortcut instead. Local and bracketed pastes
+preserve indentation and can be undone in one step.
+
 ### Command bar
 
 Press `Ctrl+P`, type `theme light` and press `Enter`. The `:` is already there.
@@ -120,6 +127,10 @@ numbers: relative
 wrap: false
 tabsize: 4
 ```
+
+By default, `indent auto` detects indentation from the file and checks again after a multiline
+paste. Use `indent 2`, `indent 4` or `indent tab` to override it. `tabsize` controls how wide
+literal tab characters appear.
 
 `JI_THEME` overrides the theme at startup, e.g. `JI_THEME=light ji notes.md` in Bash or Zsh.
 

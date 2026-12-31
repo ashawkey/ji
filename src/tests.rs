@@ -400,6 +400,31 @@ fn word_completion_stops_on_other_input() {
 }
 
 #[test]
+fn paste_preserves_indent_and_detects_the_next_tab_without_changing_settings() {
+    let mut e = sample("");
+    let text = "root {\n  child {\n    value\n  }\n}\n";
+    e.paste(&text.replace('\n', "\r\n"));
+    assert_eq!(e.doc.text, text);
+    assert_eq!(e.indent, "2");
+    assert_eq!(e.config.indent, "auto");
+    e.key(KeyCode::Tab.into());
+    assert_eq!(e.doc.text, format!("{text}  "));
+    e.key(ctrl('z'));
+    e.key(ctrl('z'));
+    assert_eq!(e.doc.text, "");
+    assert_eq!(e.indent, "4");
+    e.key(ctrl('y'));
+    assert_eq!(e.indent, "2");
+    run(&mut e, "indent 4");
+    e.key(ctrl('a'));
+    e.paste("root\n\tfirst\n\tsecond\n");
+    assert_eq!(e.indent, "4");
+    assert_eq!(e.doc.text, "root\n\tfirst\n\tsecond\n");
+    run(&mut e, "indent auto");
+    assert_eq!(e.indent, "tab");
+}
+
+#[test]
 fn tab_keeps_indentation_when_completion_does_not_apply() {
     let mut e = sample("first\nfi");
     e.jump(e.doc.text.len());
@@ -502,6 +527,21 @@ fn held_confirmation_and_escape_do_not_leak_into_document() {
 }
 
 #[test]
+fn paste_requests_respect_readonly_and_prompt_focus() {
+    let mut e = sample("body");
+    assert_eq!(run(&mut e, "paste"), Action::Paste);
+    assert_eq!(e.key(ctrl('v')), Action::Paste);
+    e.readonly = true;
+    assert_eq!(e.key(ctrl('v')), Action::Draw);
+    assert_eq!(e.message, "Read only");
+    e.key(ctrl('p'));
+    assert_eq!(e.key(ctrl('v')), Action::Paste);
+    e.paste("info\nsave");
+    assert!(matches!(&e.input, Input::Commands(bar) if bar.text == "info"));
+    assert_eq!(e.doc.text, "body");
+}
+
+#[test]
 fn find_resumes_editing_and_clipboard_shortcuts_keep_query() {
     let mut e = sample("ji ji");
     run(&mut e, "screen");
@@ -512,7 +552,7 @@ fn find_resumes_editing_and_clipboard_shortcuts_keep_query() {
     assert_eq!(e.key(cmd('c')), Action::Osc52);
     e.key(KeyCode::Enter.into());
     assert_eq!(e.doc.selection(), 3..4);
-    e.key(cmd('v'));
+    assert_eq!(e.key(cmd('v')), Action::Paste);
     e.paste("i");
     assert!(matches!(&e.input, Input::Find(s) if s.query == "ji"));
     assert_eq!(selected(&e), "ji");

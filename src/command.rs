@@ -92,7 +92,7 @@ static COMMANDS: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             "Ctrl+D",
             SelectNext,
         ),
-        entry("paste", "Show paste shortcuts", "", Paste),
+        entry("paste", "Paste local text", "^V", Paste),
         entry("back", "Go back to previous location", "Alt+Left", Back),
         entry(
             "forward",
@@ -340,6 +340,7 @@ pub const HELP: &[&str] = &[
     "Esc     Return to a single cursor",
     "Cmd+C / Ctrl+Shift+C  Copy if forwarded",
     "Cmd+V / Ctrl+Shift+V  Terminal paste",
+    "Ctrl+V     Paste local clipboard (:paste)",
     ":screen    Terminal selection (Esc to resume)",
     "Ctrl+K     Copy selection via OSC 52 (:copy)",
     ":menu      Open context menu",

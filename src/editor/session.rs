@@ -144,14 +144,11 @@ impl Editor {
     pub fn apply_config(&mut self, next: Config) {
         self.syntax_dirty |=
             self.config.language != next.language || self.config.highlight != next.highlight;
-        if next.indent != self.config.indent {
-            self.indent = if next.indent == "auto" {
-                editing::detect(&self.doc.text)
-            } else {
-                next.indent.clone()
-            };
-        }
+        let indent_changed = self.config.indent != next.indent;
         self.config = next;
+        if indent_changed {
+            self.refresh_indent();
+        }
         self.relayout();
     }
     pub(super) fn setting(&mut self, name: &'static str, value: &str) {
@@ -162,6 +159,9 @@ impl Editor {
                 bar.error = Some(e);
             }
             return;
+        }
+        if name == "indent" && self.config.indent == "auto" && config.indent == "auto" {
+            self.refresh_indent();
         }
         self.apply_config(config);
         let label = match name {
@@ -272,12 +272,15 @@ impl Editor {
         self.external = false;
         self.syntax_dirty = true;
         self.input = Input::Editing;
+        self.refresh_indent();
+        self.edited();
+    }
+    pub(super) fn refresh_indent(&mut self) {
         self.indent = if self.config.indent == "auto" {
             editing::detect(&self.doc.text)
         } else {
             self.config.indent.clone()
         };
-        self.edited();
     }
     pub(super) fn refresh_changes(&mut self) {
         self.changes =

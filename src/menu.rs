@@ -3,7 +3,7 @@ use crossterm::event::KeyCode;
 
 pub const ITEMS: [(Command, &str, &str); 4] = [
     (Command::Copy, "Copy", "^K"),
-    (Command::Paste, "Paste…", ""),
+    (Command::Paste, "Paste", "^V"),
     (Command::SelectAll, "Select All", "^A"),
     (Command::Screen, "Screen Copy", ""),
 ];

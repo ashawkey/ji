@@ -7,6 +7,7 @@ mod editor;
 mod layout;
 mod menu;
 mod navigation;
+mod paste;
 mod search;
 mod selection;
 mod syntax;
@@ -16,9 +17,7 @@ mod view;
 
 use crossterm::{
     cursor::{SetCursorStyle, Show},
-    event::{
-        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, Event, KeyEventKind,
-    },
+    event::{self, DisableMouseCapture, Event, KeyEventKind},
     execute, queue,
     style::ResetColor,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
@@ -43,11 +42,14 @@ impl Drop for Terminal {
     fn drop(&mut self) {
         let _ = self.selection.end(&mut io::stdout());
         #[cfg(not(windows))]
-        let _ = execute!(io::stdout(), event::PopKeyboardEnhancementFlags);
+        let _ = execute!(
+            io::stdout(),
+            event::PopKeyboardEnhancementFlags,
+            event::DisableBracketedPaste
+        );
         let _ = execute!(
             io::stdout(),
             DisableMouseCapture,
-            DisableBracketedPaste,
             ResetColor,
             SetCursorStyle::DefaultUserShape,
             Show,
@@ -110,17 +112,14 @@ fn run(
     };
     editor.right_click_menu = terminal.selection.app_menu;
     let mut out = io::BufWriter::new(io::stdout());
-    queue!(
-        out,
-        EnterAlternateScreen,
-        EnableBracketedPaste,
-        SetCursorStyle::BlinkingBar
-    )?;
+    queue!(out, EnterAlternateScreen, SetCursorStyle::BlinkingBar)?;
+    // Crossterm's Windows console backend doesn't decode paste markers.
     // Push without querying: older terminals ignore the CSI sequence. The
     // alternate screen has its own Kitty keyboard stack; pop before leaving.
     #[cfg(not(windows))]
     queue!(
         out,
+        event::EnableBracketedPaste,
         event::PushKeyboardEnhancementFlags(
             event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                 | event::KeyboardEnhancementFlags::REPORT_EVENT_TYPES
@@ -128,6 +127,7 @@ fn run(
     )?;
     enable_mouse(&mut out)?;
     terminal.selection.begin(&mut out)?;
+    let mut input = paste::Events::default();
     loop {
         let height = rows
             .saturating_sub(u16::from(editor.status_visible()))
@@ -179,18 +179,19 @@ fn run(
                     break Action::Draw;
                 }
             }
-            if pending && !editor.scrolling() && !event::poll(Duration::ZERO)? {
+            if pending && !editor.scrolling() && !input.poll(Duration::ZERO)? {
                 break Action::Draw;
             }
-            if editor.scrolling() && !event::poll(Duration::from_millis(70))? {
+            if editor.scrolling() && !input.poll(Duration::from_millis(70))? {
                 editor.tick();
                 break Action::Draw;
             }
-            if !editor.scrolling() && !event::poll(check.saturating_duration_since(Instant::now()))?
+            if !editor.scrolling()
+                && !input.poll(check.saturating_duration_since(Instant::now()))?
             {
                 continue;
             }
-            let action = match event::read()? {
+            let action = match input.read(&editor.input)? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => editor.key(key),
                 Event::Mouse(mouse) if !editor.screen => editor.mouse(mouse),
                 Event::Paste(text) => {
@@ -228,6 +229,10 @@ fn run(
             Action::Osc52 => {
                 editor.notice(selection::copy(&mut out, &editor.doc.selected_text())?);
             }
+            Action::Paste => match selection::clipboard_text() {
+                Some(text) => editor.paste(&text),
+                None => editor.notice("Clipboard unavailable · Paste with Cmd+V or Ctrl+Shift+V"),
+            },
             _ => {}
         }
     }

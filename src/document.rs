@@ -449,6 +449,22 @@ impl Document {
 
     fn write_to(&mut self, new_path: Option<&Path>) -> io::Result<()> {
         let path = new_path.unwrap_or(&self.path);
+        // Reject trailing separators and `/.` before absolute() can strip them.
+        let raw = path.as_os_str().as_encoded_bytes();
+        let name = raw.rsplit(|&b| std::path::is_separator(b as char)).next();
+        if matches!(name, Some(b"" | b"." | b"..")) {
+            return Err(io::Error::other("expected a file name"));
+        }
+        // Resolve bare names and Windows drive-relative paths without requiring
+        // the file to exist. Keep the user's spelling in self.path.
+        let path = &std::path::absolute(path)?;
+        let parent = path
+            .parent()
+            .ok_or_else(|| io::Error::other("no parent directory"))?;
+        let original = self.disk.as_ref().filter(|_| new_path.is_none());
+        if original.is_none() {
+            fs::create_dir_all(parent)?;
+        }
         let output = if let Some(raw) = self.disk.as_ref().filter(|_| !self.dirty()) {
             raw.clone()
         } else if self.crlf {
@@ -456,9 +472,9 @@ impl Document {
         } else {
             self.text.clone()
         };
-        let mut temp = NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+        let mut temp = NamedTempFile::new_in(parent)?;
         temp.write_all(output.as_bytes())?;
-        let file = if let (Some(original), None) = (&self.disk, new_path) {
+        let file = if let Some(original) = original {
             let meta = fs::symlink_metadata(path)?;
             if !meta.is_file() {
                 return Err(io::Error::other("refusing to replace a link or non-file"));
@@ -529,7 +545,7 @@ mod tests {
     #[test]
     fn stdin_requires_a_new_path_and_save_as_tracks_the_new_snapshot() -> io::Result<()> {
         let dir = tempdir()?;
-        let path = dir.path().join("note");
+        let path = dir.path().join("copies").join("note");
         let taken = dir.path().join("existing");
         fs::write(&taken, "untouched")?;
         let mut doc = Document::from_stdin("a\r\nb".into());
@@ -657,9 +673,82 @@ mod tests {
     }
 
     #[test]
+    fn saves_an_unedited_new_file_by_bare_name() -> io::Result<()> {
+        let temp = NamedTempFile::new_in(".")?.into_temp_path();
+        let path = Path::new(temp.file_name().unwrap());
+        fs::remove_file(&temp)?;
+        let mut doc = Document::open(path)?;
+        assert!(!doc.dirty());
+        assert!(!path.exists());
+        doc.save()?;
+        assert_eq!(fs::read(path)?, b"");
+        assert_eq!(doc.path(), path);
+        assert!(!doc.external_change()?);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn saves_a_drive_relative_path_on_the_current_drive() -> io::Result<()> {
+        use std::path::{Component, Prefix};
+        let dir = tempfile::tempdir_in(".")?;
+        let Some(Component::Prefix(prefix)) = dir.path().components().next() else {
+            return Ok(());
+        };
+        let (Prefix::Disk(drive) | Prefix::VerbatimDisk(drive)) = prefix.kind() else {
+            return Ok(()); // No drive-relative equivalent for a UNC share.
+        };
+        let path = PathBuf::from(format!("{}:", drive as char))
+            .join(dir.path().file_name().unwrap())
+            .join(r"new folder\新文件.txt");
+        assert!(path.is_relative());
+        let mut doc = Document::open(&path)?;
+        doc.save()?;
+        assert_eq!(fs::read(dir.path().join(r"new folder\新文件.txt"))?, b"");
+        assert_eq!(doc.path(), path);
+        Ok(())
+    }
+
+    #[test]
+    fn only_first_save_creates_missing_relative_directories() -> io::Result<()> {
+        let dir = tempfile::tempdir_in(".")?;
+        let root = Path::new(dir.path().file_name().unwrap());
+        let parent = root.join("new folder").join("子目录");
+        let path = parent.join("note.txt");
+        let mut doc = Document::open(&path)?;
+        doc.replace("hello");
+        assert!(!parent.exists());
+        doc.save()?;
+        assert_eq!(fs::read(&path)?, b"hello");
+        assert_eq!(doc.path(), path);
+        assert_eq!(doc.original(), "hello");
+        assert!(!doc.dirty());
+        assert!(!doc.external_change()?);
+
+        fs::remove_file(&path)?;
+        fs::remove_dir(&parent)?;
+        doc.replace("!");
+        assert!(doc.save().is_err());
+        assert!(!parent.exists());
+        assert!(doc.dirty());
+        Ok(())
+    }
+
+    #[test]
+    fn directory_syntax_never_creates_a_regular_file() -> io::Result<()> {
+        let dir = tempdir()?;
+        let mut doc = Document::from_stdin(String::new());
+        for name in ["missing/.", "missing/", "missing/.."] {
+            assert!(doc.save_as(&dir.path().join(name)).is_err());
+            assert!(!dir.path().join("missing").exists());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn creates_empty_file_and_refuses_external_edits_or_deletion() -> io::Result<()> {
         let dir = tempdir()?;
-        let path = dir.path().join("note");
+        let path = dir.path().join("new").join("note");
         let mut doc = Document::open(&path)?;
         assert!(!path.exists());
         doc.save()?;
