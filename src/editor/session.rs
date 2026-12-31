@@ -22,6 +22,10 @@ impl Editor {
         self.resize(self.layout.width + self.gutter, self.height);
     }
     pub(super) fn toggle_screen(&mut self) -> Action {
+        // Screen copy hides selection marks; don't leave invisible edit targets.
+        if !self.screen {
+            self.doc.extra.clear();
+        }
         self.screen = !self.screen;
         self.relayout();
         Action::ToggleMouse
@@ -30,6 +34,7 @@ impl Editor {
         (self.config.status && !self.zen)
             || !matches!(self.input, Input::Editing)
             || self.menu.is_some()
+            || !self.doc.extra.is_empty()
             || self.screen
             || self.external
             || !self.message.is_empty()
@@ -167,6 +172,12 @@ impl Editor {
         self.notice(format!("{label}: {}", self.config.value(name)));
     }
     pub fn jump(&mut self, pos: usize) {
+        if pos != self.doc.cursor {
+            self.doc.record_jump(self.doc.cursor);
+        }
+        self.go_to(pos);
+    }
+    pub(super) fn go_to(&mut self, pos: usize) {
         self.goal = None;
         self.select(pos, pos);
         self.reveal();
@@ -183,6 +194,9 @@ impl Editor {
         } else {
             hits.partition_point(|r| r.start <= start) % hits.len()
         };
+        if hits[i].end != self.doc.cursor {
+            self.doc.record_jump(self.doc.cursor);
+        }
         self.select(hits[i].start, hits[i].end);
         self.reveal();
     }
@@ -225,7 +239,7 @@ impl Editor {
                     pos -= 1;
                 }
                 self.switch(doc);
-                self.jump(pos);
+                self.go_to(pos);
                 self.notice("Reloaded");
             }
             Err(e) => self.message = format!("Reload failed: {e}"),

@@ -138,7 +138,7 @@ fn run(
         if editor.snapshot_ready() {
             terminal
                 .selection
-                .update(&mut out, &editor.doc.text[editor.doc.selection()])?;
+                .update(&mut out, &editor.doc.selected_text())?;
             editor.selection_changed = false;
         }
         let next = editor.theme();
@@ -226,10 +226,7 @@ fn run(
                 terminal.selection.begin(&mut out)?;
             }
             Action::Osc52 => {
-                editor.notice(selection::copy(
-                    &mut out,
-                    &editor.doc.text[editor.doc.selection()],
-                )?);
+                editor.notice(selection::copy(&mut out, &editor.doc.selected_text())?);
             }
             _ => {}
         }

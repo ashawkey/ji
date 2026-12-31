@@ -284,6 +284,54 @@ def check_location(master, path):
     os.write(master, b'\x03')
 
 
+def check_shortcuts(master, path):
+    expect(master, SHOW)
+    command(master, b'language python', b'language:')
+    key(master, b'\033[47;5u', b'Ln 1, Col 3')  # Ctrl+/
+    key(master, b'\x1f', b'Ln 1, Col 1')  # legacy Ctrl+/
+    key(master, b'\033[1;5C', b'Ln 1, Col 4')  # Ctrl+Right
+    key(master, b'\033[92;6u', b'Ln 1, Col 6')  # Ctrl+Shift+backslash
+    key(master, b'\033[1;3D', b'Ln 1, Col 4')  # Alt+Left
+    key(master, b'\033[1;3C', b'Ln 1, Col 6')  # Alt+Right
+    key(master, b'\033[1;4B', b'Ln 2, Col 6')  # Alt+Shift+Down
+    key(master, b'\033[107;6u', b'Ln 2, Col 1')  # Ctrl+Shift+K
+    key(master, b'\033[3;5~', b'Ln 2, Col 1')  # Ctrl+Delete
+    key(master, b'\033[1;3A', b'Ln 1, Col 1')  # Alt+Up
+    key(master, b'\033[1;5C', b'Ln 1, Col 5')
+    key(master, b'\x08', b'Ln 1, Col 4')  # ambiguous legacy Backspace: one character
+    key(master, b'\033[127;5u', b'Ln 1, Col 2')  # Ctrl+Backspace leaves the leading space
+    key(master, b'\x13', b'Saved')
+    assert path.read_bytes() == b' \nfoo(x)\n'
+    os.write(master, b'\x03')
+
+
+def check_multicursor(master, path):
+    expect(master, SHOW)
+    key(master, b'\x04', b'3 selected')
+    key(master, b'\033[100;5u', b'2 cursors')
+    key(master, b'\x0b', b'\033]52;c;' + base64.b64encode(b'foo\nfoo') + b'\007')
+    key(master, b'X', b'2 cursors', b'Ln 2, Col 2')
+    key(master, b'\x1a', b'2 cursors', b'Ln 2, Col 4')
+    key(master, b'\033[200~bar\033[201~', b'2 cursors')
+    key(master, b'\033', b'Ln 2, Col 4')
+    key(master, b'!', b'Ln 2, Col 5')
+    key(master, b'\x13', b'Saved')
+    assert path.read_bytes() == b'bar food\nbar!\n'
+    os.write(master, b'\x03')
+
+
+def check_completion(master, path):
+    expect(master, SHOW)
+    key(master, b'pri', b'Ln 1, Col 4')
+    key(master, b'\t', b'Word 1/2')
+    key(master, b'\t', b'Word 2/2')
+    key(master, b'\x1a', b'Ln 1, Col 4')
+    key(master, b'\x19', b'Ln 1, Col 8')
+    key(master, b'\x13', b'Saved')
+    assert path.read_bytes() == b'println()\nprint println\n'
+    os.write(master, b'\x03')
+
+
 def check_search(master, path):
     original = path.read_bytes()
     expect(master, SHOW)
@@ -456,6 +504,9 @@ run(check_commands)
 run(check_readonly, args=('-R',))
 run(check_line, args=('+2',))
 run(check_location, suffix=':2:4')
+run(check_completion, text='()\nprint println\n')
+run(check_shortcuts, text='foo(x)\ntwo end\n')
+run(check_multicursor, text='foo food\nfoo\n')
 run(check_search, text='Cat catfish\n')
 run(check_config, check_restart)
 run(check_files)

@@ -4,6 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use regex::{Regex, RegexBuilder};
 use std::ops::Range;
 use std::sync::LazyLock;
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Default)]
 pub struct Search {
@@ -13,6 +14,7 @@ pub struct Search {
     pub matches: Vec<Range<usize>>,
     pub error: Option<String>,
     prefilled: bool,
+    origin: Option<usize>,
     case_sensitive: bool,
     whole_word: bool,
     regex: bool,
@@ -23,6 +25,7 @@ impl Search {
     pub fn new(doc: &mut Document, replace: bool) -> Self {
         let mut search = Self {
             replacement: replace.then(String::new),
+            origin: Some(doc.cursor),
             ..Self::default()
         };
         let selected = &doc.text[doc.selection()];
@@ -32,6 +35,14 @@ impl Search {
             search.refresh(doc);
         }
         search
+    }
+
+    fn record_jump(&mut self, doc: &mut Document) {
+        // Refining a query is a single jump, not one per keystroke.
+        if let Some(origin) = self.origin.filter(|&pos| pos != doc.cursor) {
+            doc.record_jump(origin);
+            self.origin = None;
+        }
     }
 
     fn refresh(&mut self, doc: &mut Document) {
@@ -83,6 +94,7 @@ impl Search {
                 doc.anchor = m.start;
                 doc.cursor = m.end;
             }
+            self.record_jump(doc);
         }
     }
 
@@ -108,6 +120,7 @@ impl Search {
         };
         doc.anchor = self.matches[i].start;
         doc.cursor = self.matches[i].end;
+        self.record_jump(doc);
     }
 
     fn replace(&self, doc: &mut Document, all: bool) -> Option<String> {
@@ -233,6 +246,105 @@ impl Search {
     }
 }
 
+static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+").unwrap());
+
+/// Prefer the word under the caret, including the boundary just after it.
+pub fn word_at(text: &str, pos: usize) -> Option<Range<usize>> {
+    let line = crate::layout::line(text, pos);
+    let start = line.start;
+    let m = WORD
+        .find_iter(&text[line])
+        .find(|m| start + m.end() >= pos)?;
+    let range = start + m.start()..start + m.end();
+    (range.start <= pos && aligned(text, &range)).then_some(range)
+}
+
+fn aligned(text: &str, range: &Range<usize>) -> bool {
+    [range.start, range.end].into_iter().all(|i| {
+        unicode_segmentation::GraphemeCursor::new(i, text.len(), true).is_boundary(text, 0)
+            == Ok(true)
+    })
+}
+
+/// Search from the active selection, wrapping once. Never split a grapheme
+/// or add a match that overlaps a selection already being edited.
+pub fn next_selection(doc: &Document) -> Option<Range<usize>> {
+    let text = &doc.text;
+    let current = doc.selection();
+    if current.is_empty() || !aligned(text, &current) {
+        return None;
+    }
+    let needle = &text[current.clone()];
+    for area in [current.end..text.len(), 0..current.start] {
+        for (offset, _) in text[area.clone()].match_indices(needle) {
+            let start = area.start + offset;
+            let end = start + needle.len();
+            let i = doc.extra.partition_point(|r| r.end <= start);
+            if doc.extra.get(i).is_some_and(|r| r.start < end) {
+                continue;
+            }
+            if doc.whole_match && !whole_word(text, start..end) {
+                continue;
+            }
+            if aligned(text, &(start..end)) {
+                return Some(start..end);
+            }
+        }
+    }
+    None
+}
+
+fn whole_word(text: &str, range: Range<usize>) -> bool {
+    let before = text.floor_char_boundary(range.start.saturating_sub(1));
+    let after = text.ceil_char_boundary(range.end + 1);
+    WORD.find(&text[before..after])
+        .is_some_and(|m| before + m.start() == range.start && before + m.end() == range.end)
+}
+
+/// Suffixes for the word ending at the caret. Look backwards first, then
+/// forwards, keeping only distinct matches in the order we encounter them.
+pub fn completions(text: &str, pos: usize) -> Vec<String> {
+    const MAX_WORD: usize = 256;
+    const MAX_CHOICES: usize = 32;
+    let start = text.floor_char_boundary(pos.saturating_sub(MAX_WORD));
+    let end = text.ceil_char_boundary(pos + 1);
+    let Some(m) = WORD.find_iter(&text[start..end]).last() else {
+        return Vec::new();
+    };
+    let prefix = m.as_str();
+    if start + m.end() != pos || prefix.len() >= MAX_WORD || prefix.graphemes(true).nth(1).is_none()
+    {
+        return Vec::new();
+    }
+
+    let suffixes = |s| {
+        WORD.find_iter(s)
+            .filter(|word| word.len() <= MAX_WORD)
+            .filter_map(|word| word.as_str().strip_prefix(prefix))
+            .filter(|suffix| !suffix.is_empty())
+    };
+    // Regex matches arrive in file order. Keep only the most recent
+    // distinct suffixes before the caret, even on very repetitive lines.
+    let mut choices = Vec::new();
+    for suffix in suffixes(&text[..pos]) {
+        if let Some(i) = choices.iter().position(|&s| s == suffix) {
+            choices.remove(i);
+        } else if choices.len() == MAX_CHOICES {
+            choices.remove(0);
+        }
+        choices.push(suffix);
+    }
+    let mut seen = std::collections::HashSet::new();
+    choices
+        .into_iter()
+        .rev()
+        .chain(suffixes(&text[pos..]))
+        .filter(|&s| seen.insert(s))
+        .take(MAX_CHOICES)
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Other exact, case-sensitive words intersecting the viewport. Include one
 /// word's worth of context so soft wraps never create artificial boundaries.
 pub fn occurrences(
@@ -240,17 +352,11 @@ pub fn occurrences(
     selection: Range<usize>,
     visible: Range<usize>,
 ) -> Vec<Range<usize>> {
-    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+").unwrap());
     if selection.is_empty() || visible.is_empty() {
         return Vec::new();
     }
     let needle = &text[selection.clone()];
-    let before = text.floor_char_boundary(selection.start.saturating_sub(1));
-    let after = text.ceil_char_boundary(selection.end + 1);
-    if WORD
-        .find(&text[before..after])
-        .is_none_or(|m| before + m.start() != selection.start || before + m.end() != selection.end)
-    {
+    if !whole_word(text, selection.clone()) {
         return Vec::new();
     }
     let start = text.floor_char_boundary(visible.start.saturating_sub(needle.len()));
@@ -408,6 +514,34 @@ mod tests {
         search.key(&mut doc, ctrl('a'));
         assert_eq!(doc.text, ">猫\n>x");
         assert_eq!(doc.selection(), 5..6);
+    }
+
+    #[test]
+    fn completion_uses_distinct_case_sensitive_words_in_search_order() {
+        let text = "prefix _prelude predict prefix PRESET pre() prepare predict";
+        let pos = text.find('(').unwrap();
+        assert_eq!(completions(text, pos), ["fix", "dict", "pare"]);
+        assert_eq!(completions("aa_1 aaa aa", 11), ["a", "_1"]);
+        assert_eq!(completions("用户.用户名称", "用户".len()), ["名称"]);
+        let accented = "cafe\u{301} ca";
+        assert_eq!(completions(accented, accented.len()), ["fe\u{301}"]);
+        for pos in [0, 1, 2, 3, 5] {
+            assert!(completions("prep prepare", pos).is_empty());
+        }
+        assert!(completions("猫 猫咪", "猫".len()).is_empty());
+        assert!(completions("e\u{301} e\u{301}clair", "e\u{301}".len()).is_empty());
+        assert!(completions(&format!("ab ab{}", "x".repeat(255)), 2).is_empty());
+    }
+
+    #[test]
+    fn repeated_words_do_not_crowd_out_nearby_choices() {
+        let mut text: String = (0..40).map(|i| format!("ab{i} ")).collect();
+        text.push_str(&"ab1 ".repeat(100));
+        text.push_str("ab");
+        let choices = completions(&text, text.len());
+        assert_eq!(choices.len(), 32);
+        assert_eq!(&choices[..2], ["1", "39"]);
+        assert_eq!(choices[31], "9");
     }
 
     #[test]

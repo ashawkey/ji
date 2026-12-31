@@ -32,18 +32,72 @@ fn normalize(raw: Cow<'_, str>) -> Cow<'_, str> {
     }
 }
 
-struct Edit {
+struct Splice {
     start: usize,
-    before: (usize, usize),
-    after: (usize, usize),
     removed: String,
     inserted: String,
+}
+
+struct Carets {
+    anchor: usize,
+    cursor: usize,
+    extra: Vec<Range<usize>>,
+    whole_match: bool,
+}
+
+struct Edit {
+    before: Carets,
+    after: Carets,
+    // Original offsets, in ascending order. Apply from right to left.
+    changes: Vec<Splice>,
+}
+
+// Keep the original offset and revision so undoing a deletion also restores
+// jump targets inside the deleted text. Resolve only when visiting a target.
+#[derive(Clone, Copy, PartialEq)]
+struct Location {
+    pos: usize,
+    revision: usize,
+}
+
+impl Location {
+    fn resolve(self, history: &[Edit], revision: usize) -> usize {
+        let mut pos = self.pos;
+        let mut shift = |start: usize, old: usize, new: usize| {
+            if pos > start {
+                pos = if pos < start + old {
+                    start
+                } else {
+                    pos - old + new
+                };
+            }
+        };
+        if self.revision <= revision {
+            for edit in &history[self.revision..revision] {
+                for c in edit.changes.iter().rev() {
+                    shift(c.start, c.removed.len(), c.inserted.len());
+                }
+            }
+        } else {
+            for edit in history[revision..self.revision].iter().rev() {
+                for c in &edit.changes {
+                    shift(c.start, c.inserted.len(), c.removed.len());
+                }
+            }
+        }
+        pos
+    }
 }
 
 pub struct Document {
     pub text: String,
     pub cursor: usize,
     pub anchor: usize,
+    // Sorted secondary selections. The primary caret follows the newest match.
+    pub extra: Vec<Range<usize>>,
+    pub whole_match: bool,
+    back: Vec<Location>,
+    forward: Vec<Location>,
     // Earliest changed byte since the last syntax pass, including undo/redo.
     pub changed_from: Option<usize>,
     path: PathBuf,
@@ -89,6 +143,10 @@ impl Document {
             text: normalize(raw).into_owned(),
             cursor: 0,
             anchor: 0,
+            extra: Vec::new(),
+            whole_match: false,
+            back: Vec::new(),
+            forward: Vec::new(),
             changed_from: None,
             path: path.to_owned(),
             disk: None,
@@ -124,27 +182,175 @@ impl Document {
         self.cursor.min(self.anchor)..self.cursor.max(self.anchor)
     }
 
+    fn selections(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        let current = self.selection();
+        let i = self.extra.partition_point(|r| r.start < current.start);
+        self.extra[..i]
+            .iter()
+            .cloned()
+            .chain([current])
+            .chain(self.extra[i..].iter().cloned())
+    }
+
+    pub fn selected_text(&self) -> Cow<'_, str> {
+        let current = self.selection();
+        if self.extra.is_empty() || current.is_empty() {
+            return Cow::Borrowed(&self.text[current]);
+        }
+        let mut text = String::new();
+        for range in self.selections() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&self.text[range]);
+            if text.len() > crate::selection::LIMIT {
+                break; // Both clipboard protocols reject oversized selections.
+            }
+        }
+        Cow::Owned(text)
+    }
+
+    pub fn record_jump(&mut self, origin: usize) {
+        let origin = Location {
+            pos: origin,
+            revision: self.applied,
+        };
+        if self.back.last() != Some(&origin) {
+            if self.back.len() == 100 {
+                self.back.remove(0);
+            }
+            self.back.push(origin);
+        }
+        self.forward.clear();
+    }
+
+    pub fn revisit(&mut self, back: bool) -> Option<usize> {
+        let (from, to) = if back {
+            (&mut self.back, &mut self.forward)
+        } else {
+            (&mut self.forward, &mut self.back)
+        };
+        while let Some(location) = from.pop() {
+            let pos = location.resolve(&self.history, self.applied);
+            if pos != self.cursor {
+                to.push(Location {
+                    pos: self.cursor,
+                    revision: self.applied,
+                });
+                return Some(pos);
+            }
+        }
+        None
+    }
+
     pub fn replace(&mut self, text: &str) {
-        let range = self.selection();
-        let end = range.start + text.len();
-        self.change(range, text, end, end);
+        self.replace_many(text, |_, range| range);
     }
 
     /// `anchor` and `cursor` are absolute UTF-8 byte offsets after replacement.
     pub fn change(&mut self, range: Range<usize>, replacement: &str, anchor: usize, cursor: usize) {
-        if &self.text[range.clone()] == replacement {
-            (self.anchor, self.cursor) = (anchor, cursor);
-            return;
-        }
-        self.history.truncate(self.applied);
-        // A new branch can never reach a save point in the discarded redo tail.
-        self.saved = self.saved.filter(|&index| index <= self.applied);
-        self.history.push(Edit {
+        let after = Carets {
+            anchor,
+            cursor,
+            extra: Vec::new(),
+            whole_match: false,
+        };
+        let change = Splice {
             start: range.start,
-            before: (self.anchor, self.cursor),
-            after: (anchor, cursor),
             removed: self.text[range].to_owned(),
             inserted: replacement.to_owned(),
+        };
+        self.commit(vec![change], after);
+    }
+
+    pub fn replace_many(
+        &mut self,
+        text: &str,
+        expand: impl Fn(&str, Range<usize>) -> Range<usize>,
+    ) {
+        let primary = self.selection();
+        if self.extra.is_empty() {
+            let range = expand(&self.text, primary);
+            let end = range.start + text.len();
+            self.change(range, text, end, end);
+            return;
+        }
+        let mut merged: Vec<Range<usize>> = Vec::new();
+        let mut active = 0;
+        for range in self.selections() {
+            let main = range == primary;
+            let range = expand(&self.text, range);
+            // Nearby cursors may delete overlapping words or meet after deletion.
+            if let Some(last) = merged
+                .last_mut()
+                .filter(|r| text.is_empty() && r.end >= range.start)
+            {
+                last.end = last.end.max(range.end);
+            } else {
+                merged.push(range);
+            }
+            if main {
+                active = merged.len() - 1;
+            }
+        }
+        let mut changes = Vec::new();
+        let mut extra = Vec::new();
+        let mut cursor = 0;
+        let mut removed = 0;
+        for (i, range) in merged.into_iter().enumerate() {
+            let end = range.start - removed + (i + 1) * text.len();
+            if i == active {
+                cursor = end;
+            } else {
+                extra.push(end..end);
+            }
+            removed += range.len();
+            changes.push(Splice {
+                start: range.start,
+                removed: self.text[range].to_owned(),
+                inserted: text.to_owned(),
+            });
+        }
+        self.commit(
+            changes,
+            Carets {
+                anchor: cursor,
+                cursor,
+                extra,
+                whole_match: false,
+            },
+        );
+    }
+
+    fn commit(&mut self, mut changes: Vec<Splice>, after: Carets) {
+        changes.retain(|c| c.removed != c.inserted);
+        if changes.is_empty() {
+            self.whole_match = after.whole_match;
+            (self.anchor, self.cursor, self.extra) = (after.anchor, after.cursor, after.extra);
+            return;
+        }
+        if self.applied < self.history.len() {
+            // Rebase only targets on the redo branch we're about to discard.
+            for target in self.back.iter_mut().chain(&mut self.forward) {
+                if target.revision > self.applied {
+                    target.pos = target.resolve(&self.history, self.applied);
+                    target.revision = self.applied;
+                }
+            }
+            self.history.truncate(self.applied);
+        }
+        // A new branch can never reach a save point in the discarded redo tail.
+        self.saved = self.saved.filter(|&index| index <= self.applied);
+        let before = Carets {
+            anchor: self.anchor,
+            cursor: self.cursor,
+            extra: std::mem::take(&mut self.extra),
+            whole_match: self.whole_match,
+        };
+        self.history.push(Edit {
+            before,
+            after,
+            changes,
         });
         self.redo();
     }
@@ -154,24 +360,38 @@ impl Document {
             return;
         }
         self.applied -= 1;
-        let edit = &self.history[self.applied];
-        let start = edit.start;
-        self.changed_from = Some(self.changed_from.unwrap_or(start).min(start));
-        self.text
-            .replace_range(start..start + edit.inserted.len(), &edit.removed);
-        (self.anchor, self.cursor) = edit.before;
+        self.apply_edit(true);
     }
 
     pub fn redo(&mut self) {
-        let Some(edit) = self.history.get(self.applied) else {
-            return;
-        };
-        let start = edit.start;
+        if self.applied < self.history.len() {
+            self.apply_edit(false);
+            self.applied += 1;
+        }
+    }
+
+    fn apply_edit(&mut self, undo: bool) {
+        let edit = &self.history[self.applied];
+        let start = edit.changes[0].start;
         self.changed_from = Some(self.changed_from.unwrap_or(start).min(start));
-        self.text
-            .replace_range(start..start + edit.removed.len(), &edit.inserted);
-        (self.anchor, self.cursor) = edit.after;
-        self.applied += 1;
+        let mut apply = |start: usize, old: &str, new: &str| {
+            let end = start + old.len();
+            self.text.replace_range(start..end, new);
+        };
+        let carets = if undo {
+            for change in &edit.changes {
+                apply(change.start, &change.inserted, &change.removed);
+            }
+            &edit.before
+        } else {
+            for change in edit.changes.iter().rev() {
+                apply(change.start, &change.removed, &change.inserted);
+            }
+            &edit.after
+        };
+        (self.anchor, self.cursor) = (carets.anchor, carets.cursor);
+        self.extra.clone_from(&carets.extra);
+        self.whole_match = carets.whole_match;
     }
 
     pub fn external_change(&self) -> io::Result<bool> {

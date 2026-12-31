@@ -42,7 +42,7 @@ pub fn detect(text: &str) -> String {
         .to_string()
 }
 
-fn unit(indent: &str) -> &'static str {
+pub fn unit(indent: &str) -> &'static str {
     if indent == "tab" {
         "\t"
     } else {
@@ -156,8 +156,7 @@ pub fn edit(
                     doc.cursor = pos + 1;
                     return true;
                 }
-                let word = |c: char| c.is_alphanumeric() || c == '_';
-                if text[pos..].starts_with(word) || (quote && text[..pos].ends_with(word)) {
+                if text[pos..].starts_with(is_word) || (quote && text[..pos].ends_with(is_word)) {
                     return false;
                 }
             }
@@ -170,6 +169,34 @@ pub fn edit(
         _ => return false,
     }
     true
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Skip whitespace, then cross one run of word characters or punctuation.
+pub fn word_target(text: &str, pos: usize, backwards: bool) -> usize {
+    fn distance<'a>(parts: impl Iterator<Item = &'a str>) -> usize {
+        let mut bytes = 0;
+        let mut group = None;
+        for g in parts {
+            let c = g.chars().next().unwrap();
+            let kind = (!c.is_whitespace()).then(|| is_word(c));
+            if group.is_some() && group != kind {
+                break;
+            }
+            group = kind;
+            bytes += g.len();
+        }
+        bytes
+    }
+
+    if backwards {
+        pos - distance(text[..pos].graphemes(true).rev())
+    } else {
+        pos + distance(text[pos..].graphemes(true))
+    }
 }
 
 // Exclude the separator and an unselected line at the far endpoint.
@@ -260,14 +287,24 @@ pub fn lines(doc: &mut Document, action: &str, language: &str) -> Result<(), &'s
                 }
             });
         }
-        "duplicate" => {
+        "deleteline" => {
+            // Take the following newline, or the preceding one at EOF.
+            let remove = if end < text.len() {
+                start..end + 1
+            } else {
+                start.saturating_sub(1)..end
+            };
+            let caret = remove.start;
+            doc.change(remove, "", caret, caret);
+        }
+        "duplicate" | "duplicateup" => {
             let insert = format!("\n{selected}");
-            doc.change(
-                end..end,
-                &insert,
-                doc.anchor + insert.len(),
-                doc.cursor + insert.len(),
-            );
+            let shift = if action == "duplicate" {
+                insert.len()
+            } else {
+                0
+            };
+            doc.change(end..end, &insert, doc.anchor + shift, doc.cursor + shift);
         }
         "moveup" => {
             if start == 0 || start == text.len() {
@@ -476,6 +513,33 @@ mod tests {
     }
 
     #[test]
+    fn word_targets_skip_whitespace_and_group_punctuation_across_lines() {
+        let text = "  foo_2::猫\n\tbar  ";
+        for (pos, left, right) in [
+            (0, 0, 7),
+            (4, 2, 7),
+            (7, 2, 9),
+            (9, 7, 12),
+            (12, 9, 17),
+            (14, 9, 17),
+            (19, 14, 19),
+        ] {
+            assert_eq!(word_target(text, pos, true), left);
+            assert_eq!(word_target(text, pos, false), right);
+        }
+    }
+
+    #[test]
+    fn word_targets_keep_combining_marks_and_emoji_intact() {
+        let word = "e\u{301}x";
+        let text = format!("{word}👩‍💻!");
+        assert_eq!(word_target(&text, 0, false), word.len());
+        assert_eq!(word_target(&text, word.len(), true), 0);
+        assert_eq!(word_target(&text, word.len(), false), text.len());
+        assert_eq!(word_target(&text, text.len(), true), word.len());
+    }
+
+    #[test]
     fn comments_toggle_nonblank_lines_and_preserve_direction() {
         let text = "  猫\n\n\tx\ny";
         let mut d = sample(text, 9, 0);
@@ -490,6 +554,43 @@ mod tests {
         check(&d, "  x", 3, 3);
         d.undo();
         check(&d, "  #x", 4, 4);
+    }
+
+    #[test]
+    fn delete_line_removes_one_separator_and_undo_restores_selection() {
+        for (text, anchor, cursor, expected, caret) in [
+            ("", 0, 0, "", 0),
+            ("abc", 1, 1, "", 0),
+            ("a\nb", 0, 0, "b", 0),
+            ("a\n\nb", 2, 2, "a\nb", 2),
+            ("猫\nx", 5, 5, "猫", 3),
+            ("猫\nx\n", 4, 4, "猫\n", 4),
+            ("猫\nx\n", 6, 6, "猫\nx", 5),
+            ("a\n猫\nx\ny", 8, 5, "a\ny", 2),
+            ("a\n猫\nx", 2, 7, "a", 1),
+            ("a\nb\n", 0, 4, "", 0),
+        ] {
+            let mut d = sample(text, anchor, cursor);
+            lines(&mut d, "deleteline", "").unwrap();
+            check(&d, expected, caret, caret);
+            d.undo();
+            check(&d, text, anchor, cursor);
+        }
+    }
+
+    #[test]
+    fn duplicate_up_keeps_caret_or_reversed_selection_on_upper_copy() {
+        for (text, anchor, cursor, expected) in [
+            ("a\n猫x", 5, 5, "a\n猫x\n猫x"),
+            ("猫\nx\ny", 6, 0, "猫\nx\n猫\nx\ny"),
+            ("a\n", 2, 2, "a\n\n"),
+        ] {
+            let mut d = sample(text, anchor, cursor);
+            lines(&mut d, "duplicateup", "").unwrap();
+            check(&d, expected, anchor, cursor);
+            d.undo();
+            check(&d, text, anchor, cursor);
+        }
     }
 
     #[test]

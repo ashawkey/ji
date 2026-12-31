@@ -19,6 +19,7 @@ pub const SETTINGS: &[&str] = &[
     "indent",
     "autoindent",
     "pairs",
+    "completion",
     "status",
     "scroll",
     "remember",
@@ -53,6 +54,7 @@ pub struct Config {
     pub indent: String,
     pub autoindent: bool,
     pub pairs: bool,
+    pub completion: bool,
     pub status: bool,
     pub scroll: usize,
     pub remember: bool,
@@ -72,6 +74,7 @@ impl Default for Config {
             indent: "auto".into(),
             autoindent: true,
             pairs: false,
+            completion: true,
             status: true,
             scroll: 3,
             remember: false,
@@ -239,6 +242,7 @@ impl Config {
             "indent" => cfg.indent = value.into(),
             "autoindent" => cfg.autoindent = boolean(self.autoindent)?,
             "pairs" => cfg.pairs = boolean(self.pairs)?,
+            "completion" => cfg.completion = boolean(self.completion)?,
             "status" => cfg.status = boolean(self.status)?,
             "scroll" => {
                 cfg.scroll = value
@@ -266,6 +270,7 @@ impl Config {
             "indent" => &self.indent,
             "autoindent" => on_off(self.autoindent),
             "pairs" => on_off(self.pairs),
+            "completion" => on_off(self.completion),
             "status" => on_off(self.status),
             "scroll" => return self.scroll.to_string(),
             "remember" => on_off(self.remember),
@@ -318,9 +323,15 @@ mod tests {
         let (defaults, _) = Config::read(&path)?;
         assert_eq!(defaults, Config::default());
         assert!(!defaults.pairs && !defaults.remember);
+        assert!(defaults.completion);
         assert!(!path.exists());
         defaults.save_to(&path)?;
         assert_eq!(Config::read(&path)?.0, defaults);
+        fs::write(&path, "completion: false\n")?;
+        let (cfg, _) = Config::read(&path)?;
+        assert!(!cfg.completion);
+        cfg.save_to(&path)?;
+        assert_eq!(Config::read(&path)?.0, cfg);
         for (value, mode) in [("true", "on"), ("false", "off"), ("relative", "relative")] {
             fs::write(
                 &path,
@@ -354,6 +365,7 @@ mod tests {
             "numbers: 1",
             "numbers: ''",
             "pairs: maybe",
+            "completion: maybe",
             "wrap: null",
             "language: no-such-grammar",
             "indent: 0",
@@ -408,6 +420,7 @@ mod tests {
             ("numbers", "off"),
             ("wrap", "off"),
             ("pairs", "on"),
+            ("completion", "off"),
         ] {
             cfg.set(name, "").unwrap();
             assert_eq!(cfg.value(name), value);
@@ -419,6 +432,7 @@ mod tests {
             ("theme", "bad"),
             ("numbers", "bad"),
             ("wrap", "maybe"),
+            ("completion", "maybe"),
             ("tabsize", "0"),
             ("scroll", ""),
             ("indent", "9"),
@@ -432,7 +446,7 @@ mod tests {
     #[test]
     fn all_panel_choices_cycle_both_ways_and_match_commands() {
         let mut cfg = Config::default();
-        assert_eq!(SETTINGS.len(), 14);
+        assert_eq!(SETTINGS.len(), 15);
         for &name in SETTINGS {
             let start = cfg.value(name);
             assert!(!start.is_empty());

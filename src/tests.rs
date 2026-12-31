@@ -42,6 +42,230 @@ fn selected(e: &Editor) -> &str {
 }
 
 #[test]
+fn word_shortcuts_move_select_and_delete_at_grapheme_boundaries() {
+    use KeyModifiers as M;
+    let mut e = sample("ab 猫_1::x");
+    e.key(KeyEvent::new(KeyCode::Right, M::CONTROL));
+    assert_eq!(e.doc.cursor, 2);
+    e.key(KeyEvent::new(KeyCode::Right, M::CONTROL | M::SHIFT));
+    assert_eq!(selected(&e), " 猫_1");
+    e.key(KeyEvent::new(KeyCode::Backspace, M::CONTROL));
+    assert_eq!(e.doc.text, "ab::x");
+    e.key(ctrl('z'));
+    e.key(KeyCode::Right.into());
+    e.key(KeyEvent::new(KeyCode::Left, M::CONTROL | M::SHIFT));
+    assert_eq!(selected(&e), "猫_1");
+    e.key(KeyCode::Left.into());
+    e.key(KeyEvent::new(KeyCode::Delete, M::CONTROL));
+    assert_eq!(e.doc.text, "ab ::x");
+    e.key(ctrl('h'));
+    assert_eq!(e.doc.text, "ab::x");
+    e.key(KeyEvent::new(KeyCode::Backspace, M::CONTROL));
+    assert_eq!(e.doc.text, "::x");
+    run(&mut e, "wordright");
+    assert_eq!(e.doc.cursor, 2);
+    run(&mut e, "deletewordleft");
+    assert_eq!(e.doc.text, "x");
+}
+
+#[test]
+fn line_shortcuts_use_existing_edits_and_never_turn_copy_into_delete() {
+    use KeyModifiers as M;
+    let mut e = sample("one\ntwo");
+    e.language = "Python".into();
+    e.key(ctrl('/'));
+    assert_eq!(e.doc.text, "# one\ntwo");
+    e.key(ctrl('7'));
+    e.key(KeyEvent::new(KeyCode::Down, M::ALT));
+    assert_eq!(e.doc.text, "two\none");
+    e.key(KeyEvent::new(KeyCode::Up, M::ALT | M::SHIFT));
+    assert_eq!(e.doc.text, "two\none\none");
+    assert_eq!(e.doc.cursor, 4);
+    assert_eq!(e.key(ctrl('k')), Action::Osc52);
+    assert_eq!(e.key(ctrl('K')), Action::Osc52);
+    assert_eq!(e.doc.text, "two\none\none");
+    e.key(KeyEvent::new(KeyCode::Char('k'), M::CONTROL | M::SHIFT));
+    assert_eq!(e.doc.text, "two\none");
+    e.key(KeyEvent::new(KeyCode::Up, M::ALT));
+    e.key(KeyEvent::new(KeyCode::Down, M::ALT | M::SHIFT));
+    assert_eq!(e.doc.text, "one\none\ntwo");
+    assert_eq!(e.doc.cursor, 4);
+}
+
+#[test]
+fn jump_history_tracks_edits_brackets_search_and_new_branches() {
+    use KeyModifiers as M;
+    let mut e = sample("(猫)\nabc\nxyz");
+    e.key(KeyEvent::new(KeyCode::Char('\\'), M::CONTROL | M::SHIFT));
+    assert_eq!(e.doc.cursor, 4);
+    e.key(KeyEvent::new(KeyCode::Left, M::ALT));
+    assert_eq!(e.doc.cursor, 0);
+    e.paste("🦀");
+    e.key(KeyEvent::new(KeyCode::Right, M::ALT));
+    assert_eq!(e.doc.cursor, 8);
+    e.key(ctrl('f'));
+    e.paste("xy");
+    e.key(KeyCode::Char('z').into());
+    e.key(KeyCode::Esc.into());
+    assert_eq!(selected(&e), "xyz");
+    run(&mut e, "back");
+    assert_eq!(e.doc.cursor, 8);
+    run(&mut e, "2");
+    run(&mut e, "forward");
+    assert_eq!(&e.doc.text[e.doc.cursor..], "abc\nxyz");
+    assert_eq!(e.message, "No more locations");
+    run(&mut e, "back");
+    assert_eq!(e.doc.cursor, 8);
+    run(&mut e, "bracket");
+    assert_eq!(e.doc.cursor, 4);
+}
+
+#[test]
+fn jumps_recover_deleted_offsets_and_survive_discarded_redo_branches() {
+    let mut e = sample("猫ab\nxyz");
+    e.key(KeyCode::Right.into());
+    run(&mut e, "2");
+    e.key(ctrl('a'));
+    e.key(KeyCode::Delete.into());
+    e.key(ctrl('z'));
+    run(&mut e, "back");
+    assert_eq!(e.doc.cursor, "猫".len());
+    e.paste("🐈");
+    run(&mut e, "2");
+    e.key(ctrl('z'));
+    e.key(KeyCode::Home.into());
+    e.paste("新");
+    run(&mut e, "back");
+    assert_eq!(e.doc.cursor, "新猫".len());
+}
+
+#[test]
+fn ctrl_d_wraps_skips_substrings_and_edits_all_carets_in_one_step() {
+    let mut e = sample("cat cats Cat cat cat");
+    e.jump(14);
+    e.key(ctrl('d'));
+    assert_eq!(e.doc.selection(), 13..16);
+    e.key(ctrl('d'));
+    assert_eq!(e.doc.extra, [13..16]);
+    e.key(ctrl('d'));
+    assert_eq!(e.doc.selection(), 0..3);
+    assert_eq!(e.doc.selected_text(), "cat\ncat\ncat");
+    e.key(ctrl('d'));
+    assert_eq!(e.message, "No more matches");
+    e.key(KeyCode::Char('猫').into());
+    e.key(KeyCode::Char('x').into());
+    assert_eq!(e.doc.text, "猫x cats Cat 猫x 猫x");
+    e.key(KeyCode::Backspace.into());
+    assert_eq!(e.doc.text, "猫 cats Cat 猫 猫");
+    e.key(ctrl('z'));
+    assert_eq!(e.doc.text, "猫x cats Cat 猫x 猫x");
+    e.key(ctrl('z'));
+    e.key(ctrl('z'));
+    assert!(!e.doc.dirty());
+    assert_eq!(e.doc.extra, [13..16, 17..20]);
+    e.key(ctrl('d'));
+    assert_eq!(e.message, "No more matches");
+    e.key(ctrl('y'));
+    assert_eq!(e.doc.extra, [16..16, 20..20]);
+    e.key(KeyCode::Esc.into());
+    e.paste("!");
+    assert_eq!(e.doc.text, "猫! cats Cat 猫 猫");
+}
+
+#[test]
+fn ctrl_d_manual_selection_paste_deletion_and_cancellation() {
+    let mut e = sample("aaaa");
+    for _ in 0..2 {
+        e.key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+    }
+    run(&mut e, "selectnext");
+    assert_eq!(e.doc.selected_text(), "aa\naa");
+    e.paste("猫\r\nx");
+    assert_eq!(e.doc.text, "猫\nx猫\nx");
+    assert_eq!(e.doc.cursor, 10);
+    e.key(ctrl('z'));
+    assert_eq!(e.doc.text, "aaaa");
+    e.key(KeyCode::Delete.into());
+    assert_eq!(e.doc.text, "");
+    assert!(e.doc.extra.is_empty());
+    e.key(ctrl('z'));
+    e.mouse(mouse(Down(Left), 1, 0));
+    e.mouse(mouse(Up(Left), 1, 0));
+    e.paste("!");
+    assert_eq!(e.doc.text, "a!aaa");
+}
+
+#[test]
+fn ctrl_d_preserves_graphemes_and_coalesces_overlapping_deletions() {
+    let mut e = sample("e\u{301} e");
+    e.key(ctrl('f'));
+    e.paste("e");
+    e.key(KeyCode::Esc.into());
+    e.key(ctrl('d'));
+    assert!(e.doc.extra.is_empty());
+
+    let mut e = sample("e e\u{301} e");
+    e.key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+    e.key(ctrl('d'));
+    assert_eq!(e.doc.selection(), 6..7);
+    e.paste("ok");
+    assert_eq!(e.doc.text, "ok e\u{301} ok");
+
+    let mut e = sample("aaab");
+    e.key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+    e.key(ctrl('d'));
+    e.key(ctrl('d'));
+    e.paste("x");
+    e.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::CONTROL));
+    assert_eq!(e.doc.text, "b");
+    assert!(e.doc.extra.is_empty());
+    e.key(ctrl('z'));
+    assert_eq!(e.doc.text, "xxxb");
+    assert_eq!(e.doc.extra, [1..1, 2..2]);
+    e.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::CONTROL));
+    assert_eq!(e.doc.text, "x");
+    assert!(e.doc.extra.is_empty());
+}
+
+#[test]
+fn screen_copy_cannot_hide_active_secondary_cursors() {
+    let mut e = sample("foo foo");
+    e.key(ctrl('d'));
+    e.key(ctrl('d'));
+    e.paste("X");
+    assert_eq!(run(&mut e, "screen"), Action::ToggleMouse);
+    assert!(e.doc.extra.is_empty());
+    assert_eq!(e.key(ctrl('z')), Action::ToggleMouse);
+    assert!(!e.screen);
+    assert_eq!(e.doc.selected_text(), "foo\nfoo");
+}
+
+#[test]
+fn multi_edit_guards_readonly_and_prompts() {
+    let mut e = sample("foo foo");
+    e.readonly = true;
+    e.key(ctrl('d'));
+    e.key(ctrl('d'));
+    e.paste("x");
+    e.key(ctrl('h'));
+    e.key(KeyEvent::new(
+        KeyCode::Down,
+        KeyModifiers::ALT | KeyModifiers::SHIFT,
+    ));
+    run(&mut e, "deleteline");
+    run(&mut e, "deletewordright");
+    assert_eq!(e.doc.selected_text(), "foo\nfoo");
+    assert!(!e.doc.dirty());
+    e.readonly = false;
+    e.key(ctrl('f'));
+    e.key(ctrl('d'));
+    assert!(e.doc.extra.is_empty());
+    e.key(KeyCode::Esc.into());
+    e.paste("x");
+    assert_eq!(e.doc.text, "foo x");
+}
+
+#[test]
 fn command_bar_never_edits_document_and_restores_selection() {
     let mut e = sample_at_width("原文\tline\ntext", 60);
     e.key(ctrl('a'));
@@ -135,6 +359,69 @@ fn completion_and_ambiguous_commands_require_intent() {
     e.key(KeyCode::Enter.into());
     assert_eq!(e.theme(), "light");
     assert_eq!(e.doc.text, "text");
+}
+
+#[test]
+fn consecutive_tabs_cycle_unsaved_words_as_one_edit() {
+    let mut e = sample("print()\n");
+    e.jump(e.doc.text.len());
+    e.paste("println()\npri");
+    let prefix = e.doc.cursor;
+    for word in ["println", "print", "println", "print"] {
+        e.key(KeyCode::Tab.into());
+        assert_eq!(e.doc.text, format!("print()\nprintln()\n{word}"));
+        assert_eq!(e.doc.selection(), e.doc.text.len()..e.doc.text.len());
+    }
+    e.key(ctrl('z'));
+    assert_eq!(e.doc.text, "print()\nprintln()\npri");
+    assert_eq!(e.doc.selection(), prefix..prefix);
+    e.key(ctrl('y'));
+    assert_eq!(e.doc.text, "print()\nprintln()\nprint");
+    e.key(ctrl('z'));
+    e.key(ctrl('z'));
+    assert!(!e.doc.dirty());
+}
+
+#[test]
+fn word_completion_stops_on_other_input() {
+    let mut e = sample("ab1 ab2\nab\nab");
+    e.jump(e.doc.text.len());
+    e.key(KeyCode::Tab.into());
+    e.mouse(mouse(Down(Left), 2, 1));
+    e.mouse(mouse(Up(Left), 2, 1));
+    e.key(KeyCode::Tab.into());
+    assert_eq!(e.doc.text, "ab1 ab2\nab2\nab2");
+    e.paste(" ab");
+    e.key(KeyCode::Tab.into());
+    assert_eq!(e.doc.text, "ab1 ab2\nab2 ab2\nab2");
+    e.key(KeyCode::Char('!').into());
+    e.key(KeyCode::Tab.into());
+    assert_eq!(e.doc.text, "ab1 ab2\nab2 ab2!    \nab2");
+}
+
+#[test]
+fn tab_keeps_indentation_when_completion_does_not_apply() {
+    let mut e = sample("first\nfi");
+    e.jump(e.doc.text.len());
+    e.readonly = true;
+    e.key(KeyCode::Tab.into());
+    assert!(!e.doc.dirty());
+    e.readonly = false;
+    run(&mut e, "completion off");
+    e.key(KeyCode::Tab.into());
+    assert_eq!(e.doc.text, "first\nfi  ");
+    e.key(ctrl('z'));
+    run(&mut e, "completion on");
+    e.key(KeyEvent::new(KeyCode::Home, KeyModifiers::SHIFT));
+    e.key(KeyCode::Tab.into());
+    assert_eq!(e.doc.text, "first\n    fi");
+    e.key(KeyCode::BackTab.into());
+    assert_eq!(e.doc.text, "first\nfi");
+    e.key(KeyCode::End.into());
+    e.key(KeyCode::Tab.into());
+    assert_eq!(e.doc.text, "first\nfirst");
+    e.key(KeyCode::Tab.into());
+    assert_eq!(e.doc.text, "first\nfirst   ");
 }
 
 #[test]

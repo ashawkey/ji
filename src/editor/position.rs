@@ -33,7 +33,7 @@ impl Editor {
         };
         if let Some(spec) = explicit.or(stored.as_deref()) {
             if let Some(pos) = navigation::location(&self.doc.text, 0, spec) {
-                self.jump(pos);
+                self.go_to(pos);
             } else {
                 self.message = "Invalid position".into();
             }

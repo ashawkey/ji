@@ -1,5 +1,6 @@
 mod position;
 mod session;
+mod shortcuts;
 use crate::command::{Command, CommandBar};
 use crate::config::{Config, SETTINGS};
 use crate::document::Document;
@@ -14,6 +15,11 @@ use crossterm::event::{
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+struct Completion {
+    suffixes: Vec<String>,
+    index: usize,
+}
 
 struct Drag {
     origin: Range<usize>,
@@ -70,6 +76,7 @@ pub struct Editor {
     expires: Option<Instant>,
     quit_pending: bool,
     consumed_key: Option<KeyCode>,
+    completion: Option<Completion>,
     goal: Option<usize>,
     last_click: Option<(Instant, usize, u8)>,
     drag: Option<Drag>,
@@ -130,6 +137,7 @@ impl Editor {
             expires: None,
             quit_pending: false,
             consumed_key: None,
+            completion: None,
             goal: None,
             last_click: None,
             drag: None,
@@ -209,6 +217,8 @@ impl Editor {
     }
 
     fn select(&mut self, anchor: usize, cursor: usize) {
+        self.doc.whole_match = false;
+        self.doc.extra.clear();
         if self.doc.anchor != self.doc.cursor || anchor != cursor {
             self.selection_changed = true;
         }
@@ -237,6 +247,7 @@ impl Editor {
     }
 
     pub fn paste(&mut self, text: &str) {
+        self.completion = None;
         self.menu = None;
         self.expires = None;
         self.message.clear();
@@ -285,7 +296,19 @@ impl Editor {
             self.input = Input::Editing;
         }
         self.menu = None;
-        if self.readonly && matches!(cmd, Replace | Save | SaveAs(_) | Undo | Redo | Lines(_)) {
+        if self.readonly
+            && matches!(
+                cmd,
+                Replace
+                    | Save
+                    | SaveAs(_)
+                    | Undo
+                    | Redo
+                    | Lines(_)
+                    | DeleteWordLeft
+                    | DeleteWordRight
+            )
+        {
             self.notice("Read only");
             return Action::Draw;
         }
@@ -313,7 +336,26 @@ impl Editor {
                 self.select(0, self.doc.text.len());
                 self.reveal();
             }
+            SelectNext => {
+                self.select_next();
+                if self.screen {
+                    return self.toggle_screen();
+                }
+            }
+            WordLeft | WordRight => self.move_word(cmd == WordLeft, false),
+            SelectWordLeft | SelectWordRight => self.move_word(cmd == SelectWordLeft, true),
+            DeleteWordLeft | DeleteWordRight => self.delete(cmd == DeleteWordLeft, true),
+            Back | Forward => {
+                if let Some(pos) = self.doc.revisit(cmd == Back) {
+                    self.go_to(pos);
+                } else {
+                    self.notice("No more locations");
+                }
+            }
+            Bracket => self.jump_bracket(),
             Find | Replace => {
+                self.doc.whole_match = false;
+                self.doc.extra.clear();
                 self.input = Input::Find(Search::new(&mut self.doc, cmd == Replace));
                 self.reveal();
                 self.selection_changed = true;
@@ -328,7 +370,11 @@ impl Editor {
                     self.doc.redo();
                 }
                 self.edited();
+                if self.screen && !self.doc.extra.is_empty() {
+                    return self.toggle_screen();
+                }
             }
+            Lines(_) if !self.doc.extra.is_empty() => self.notice("Esc for a single cursor first"),
             Lines(name) => match editing::lines(&mut self.doc, name, &self.language) {
                 Ok(()) => self.edited(),
                 Err(msg) => self.notice(msg),
@@ -527,6 +573,35 @@ impl Editor {
         action
     }
 
+    fn complete_word(&mut self, previous: Option<Completion>) -> bool {
+        let completion = if let Some(mut cycle) = previous {
+            // Only consecutive Tabs share an edit. Replace the previous
+            // suffix in history so one undo restores the typed prefix.
+            self.doc.undo();
+            cycle.index = (cycle.index + 1) % cycle.suffixes.len();
+            cycle
+        } else {
+            if self.large() {
+                return false;
+            }
+            let suffixes = crate::search::completions(&self.doc.text, self.doc.cursor);
+            if suffixes.is_empty() {
+                return false;
+            }
+            Completion { suffixes, index: 0 }
+        };
+        self.replace(&completion.suffixes[completion.index]);
+        let count = completion.suffixes.len();
+        if count > 1 {
+            self.notice(format!(
+                "Word {}/{count} · Tab next · ^Z undo",
+                completion.index + 1
+            ));
+            self.completion = Some(completion);
+        }
+        true
+    }
+
     fn handle_key(&mut self, mut key: KeyEvent) -> Action {
         use KeyCode::*;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -541,6 +616,7 @@ impl Editor {
         {
             return Action::Ignore;
         }
+        let completion = self.completion.take();
         if let Some(mut menu) = self.menu.take() {
             match key.code {
                 Esc => return Action::Draw,
@@ -580,6 +656,17 @@ impl Editor {
         }
         if self.screen && key.code == Esc {
             return self.execute(Command::Screen);
+        }
+        if matches!(self.input, Input::Editing) {
+            // 0x08 may be plain Backspace. Only an explicit modified
+            // Backspace event is unambiguous enough to delete a word.
+            if key.code == Char('h') && key.modifiers == KeyModifiers::CONTROL {
+                key.code = Backspace;
+                key.modifiers = KeyModifiers::NONE;
+            }
+            if let Some(cmd) = shortcuts::shortcut(key) {
+                return self.execute(cmd);
+            }
         }
         // CSI-u can distinguish modified letters that legacy terminals collapse
         // into the same byte. Never turn Ctrl+Shift+C into the exit shortcut.
@@ -658,7 +745,18 @@ impl Editor {
             self.notice("Read only");
             return Action::Draw;
         }
-        if !ctrl
+        let single = self.doc.extra.is_empty();
+        if single
+            && key.code == Tab
+            && key.modifiers.is_empty()
+            && self.config.completion
+            && selection.is_empty()
+            && self.complete_word(completion)
+        {
+            return Action::Draw;
+        }
+        if single
+            && !ctrl
             && !command
             && !key.modifiers.contains(KeyModifiers::ALT)
             && editing::edit(
@@ -706,16 +804,7 @@ impl Editor {
                     .vertical(text, dest, *self.goal.get_or_insert(x))
             }
             Backspace | Delete => {
-                let range = if !selection.is_empty() {
-                    selection
-                } else if key.code == Backspace {
-                    previous(text, pos)..pos
-                } else {
-                    pos..next(text, pos)
-                };
-                let start = range.start;
-                self.doc.change(range, "", start, start);
-                self.edited();
+                self.delete(key.code == Backspace, false);
                 return Action::Draw;
             }
             Enter | Tab | Char(_)
@@ -727,7 +816,7 @@ impl Editor {
                 let mut bytes = [0; 4];
                 self.replace(match key.code {
                     Enter => "\n",
-                    Tab => "\t",
+                    Tab => editing::unit(&self.indent),
                     Char(c) => c.encode_utf8(&mut bytes),
                     _ => unreachable!(),
                 });
@@ -793,6 +882,9 @@ impl Editor {
 
     pub fn mouse(&mut self, event: MouseEvent) -> Action {
         use MouseEventKind::*;
+        if matches!(event.kind, Down(_)) {
+            self.completion = None;
+        }
         let (x, y) = (event.column as usize, event.row as usize);
         if !matches!(self.input, Input::Editing | Input::Find(_)) {
             if event.kind == Down(MouseButton::Left) {

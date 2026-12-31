@@ -51,19 +51,42 @@ ji -R app.log         # Lock the session in read-only mode
 git diff | ji         # Read piped text (Unix); press q to quit
 ```
 
-ji loads one UTF-8 file at a time into memory. Above 4 MiB, it turns off syntax highlighting
-and soft wrapping.
+ji loads one UTF-8 file at a time into memory. Above 4 MiB, it turns off syntax highlighting,
+soft wrapping and word completion.
 
 | Keys | Action |
 |---|---|
 | `Ctrl+S` | Save |
+| `Tab` | Complete a word from the current file, or indent |
 | `Ctrl+F` | Find; press `Ctrl+R` in the search box to toggle regex |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
 | `Shift+Arrow` or mouse drag | Select text |
+| `Ctrl+D` | Select the current word, then add the next match |
+| `Ctrl+←` / `Ctrl+→` | Move by word; hold `Shift` to select |
+| `Ctrl+Backspace` / `Ctrl+Delete` | Delete a word to the left / right |
+| `Ctrl+/` | Toggle line comments |
+| `Alt+↑` / `Alt+↓` | Move lines; hold `Shift` to duplicate instead |
+| `Ctrl+Shift+K` | Delete the current or selected lines |
+| `Ctrl+Shift+\` | Jump to the matching bracket |
+| `Alt+←` / `Alt+→` | Go back / forward through jumps in this file |
 | `Ctrl+K` | Copy the selection to your local clipboard |
 | `⌘V` / `Ctrl+Shift+V` | Paste using your terminal |
 | `Ctrl+P` | Open the command bar |
 | `Ctrl+C` | Quit; press again to discard unsaved edits, or `Esc` to cancel |
+
+**Edit multiple matches:** Press `Ctrl+D` twice on a word, then type to replace both
+occurrences. Keep typing, paste or delete at all cursors. `Ctrl+Z` undoes the last edit
+at all cursors together. `Esc` returns to one cursor.
+
+Some terminals intercept modified keys or send the same code for different shortcuts.
+Use `Ctrl+P` → `help` for command alternatives. If `Ctrl+Shift+K` arrives as `Ctrl+K`,
+ji copies rather than deleting lines; run `deleteline` instead.
+
+**Word completion:** Type at least two characters of a word and press `Tab` at its end.
+For example, if `user_name` appears in the file, `us` can expand to `user_name`.
+Press `Tab` again to cycle through matches, or `Ctrl+Z` once to restore the prefix.
+With a selection or no match, `Tab` still indents. Run `completion off` in the command bar
+to always indent.
 
 **Over SSH:** When ji runs on Linux or macOS, compatible versions of [sshy](https://github.com/ashawkey/sshy)
 and [Ene](https://github.com/ashawkey/ene) let you copy with `⌘C` or `Ctrl+Shift+C` and right-click

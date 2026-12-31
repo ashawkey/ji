@@ -102,7 +102,9 @@ fn status(editor: &mut Editor, name: &str, language: &str, width: usize, badge: 
     let start = line(&doc.text, doc.cursor).start;
     let col = doc.text[start..doc.cursor].graphemes(true).count() + 1;
     let selected = &doc.text[doc.selection()];
-    let mut right = if selected.is_empty() {
+    let mut right = if !doc.extra.is_empty() {
+        format!("{} cursors   ", doc.extra.len() + 1)
+    } else if selected.is_empty() {
         String::new()
     } else if selected.len() > LIMIT {
         "Selection > 1 MiB   ".into()
@@ -375,6 +377,7 @@ impl Palette {
             .parse::<usize>()
             .unwrap_or(editor.config.tabsize);
         let mut hit = marks.hits.partition_point(|m| m.end <= row.range.start);
+        let mut extra = doc.extra.partition_point(|r| r.end < row.range.start);
         for (i, g) in doc.text[row.range.clone()].grapheme_indices(true) {
             let pos = row.range.start + i;
             let (visible, len) = cell(g, col, editor.config.tabsize);
@@ -392,13 +395,25 @@ impl Palette {
             if col + len >= editor.left + editor.layout.width {
                 return;
             }
-            let marked = !editor.screen && selected.contains(&pos);
+            while doc
+                .extra
+                .get(extra)
+                .is_some_and(|r| r.end < pos || (r.end == pos && !r.is_empty()))
+            {
+                extra += 1;
+            }
+            let secondary = doc.extra.get(extra);
+            let caret = !editor.screen && secondary.is_some_and(|r| r.is_empty() && r.start == pos);
+            let marked = !editor.screen
+                && (selected.contains(&pos) || secondary.is_some_and(|r| r.contains(&pos)));
             while hit < marks.hits.len() && marks.hits[hit].end <= pos {
                 hit += 1;
             }
             let other = marks.hits.get(hit).is_some_and(|m| m.contains(&pos));
             let bracket = marks.brackets.is_some_and(|(a, b)| a == pos || b == pos);
-            let fill = if marked {
+            let fill = if caret {
+                self.accent
+            } else if marked {
                 selection
             } else if decor && bracket {
                 self.badge
@@ -417,7 +432,9 @@ impl Palette {
                 None
             };
             let c = syntax.foreground(pos);
-            let fg = if symbol.is_some() {
+            let fg = if caret {
+                self.paper
+            } else if symbol.is_some() {
                 self.guide
             } else if bracket && decor {
                 0xffffff
@@ -436,13 +453,22 @@ impl Palette {
             }
             col += len;
         }
+        let end = row.range.end;
         if col >= editor.left
             && !editor.screen
-            && selected.contains(&row.range.end)
-            && doc.text[row.range.end..].starts_with('\n')
+            && (end == doc.text.len() || doc.text[end..].starts_with('\n'))
         {
-            ink(out, fg, selection);
-            out.push(b' ');
+            let i = doc
+                .extra
+                .partition_point(|r| r.end < end || (r.end == end && !r.is_empty()));
+            let secondary = doc.extra.get(i);
+            if secondary.is_some_and(|r| r.is_empty() && r.start == end) {
+                ink(out, fg, self.accent);
+                out.push(b' ');
+            } else if selected.contains(&end) || secondary.is_some_and(|r| r.contains(&end)) {
+                ink(out, fg, selection);
+                out.push(b' ');
+            }
         }
     }
 }

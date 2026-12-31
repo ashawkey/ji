@@ -29,7 +29,7 @@ ji --version
 ji README.md
 ```
 
-脚本会按平台下载预编译程序，对照发布页的 `SHA256SUMS` 校验后再安装。重复执行即可升级。可通过环境变量 `JI_INSTALL_DIR` 自定义目录、`JI_VERSION` 指定版本（如 `v0.2.0`）。
+脚本会按平台下载预编译程序，对照发布页的 `SHA256SUMS` 校验后再安装。重复执行即可升级。可通过环境变量 `JI_INSTALL_DIR` 自定义目录、`JI_VERSION` 指定版本（如 `v0.3.0`）。
 
 也可以在 [GitHub Releases](https://github.com/ashawkey/ji/releases/latest) 手动下载 `ji-系统-架构`（Windows 带 `.exe`），重命名为 `ji` 或 `ji.exe` 放入 `PATH`。Linux 和 macOS 请执行 `chmod +x ji`。`aarch64` 对应 ARM64，包括 Apple Silicon。
 
@@ -94,7 +94,7 @@ remember: true
 
 - `theme nord` 选择主题，可选 `dark`、`light`、`nord`、`dracula`、`gruvbox`、`solarized`、`monochrome`。`numbers relative` 显示相对行号，也可用 `on` / `off`。`language rust` 指定语言，`language auto` 恢复自动识别。
 - `indent 2` 用两个空格缩进（`auto`、`tab` 或 1–8）；`tabsize 4` 设置 Tab 显示宽度（1–16 列）；`scroll 3` 设置滚轮步长（1–100 行）。
-- `wrap`、`guides`、`whitespace`、`highlight`、`autoindent`、`pairs`、`status`、`remember` 用 `on` / `off` 控制，如 `wrap off`；YAML 中用 `true` / `false`。
+- `wrap`、`guides`、`whitespace`、`highlight`、`autoindent`、`pairs`、`completion`、`status`、`remember` 用 `on` / `off` 控制，如 `wrap off`；YAML 中用 `true` / `false`。
 - `remember` 默认关闭。执行 `remember on` 后，切换文件或退出时将位置单独记入 `~/.ji-positions.yaml`，最多 100 条。显式指定的行列优先。
 
 ## 编辑视图
@@ -104,11 +104,42 @@ remember: true
 - `numbers` 切换行号。点击行号选择整行，沿行号拖动选择多行。软折行不重复编号；窗口窄于 26 列时自动隐藏行号。
 - `theme` 切换深浅色，选区和光标位置不变。默认深色，启动浅色用 `JI_THEME=light ji example.py`，也可在 shell 中设置 `export JI_THEME=light`。
 - 根据文件名或扩展名识别 Python、Rust、JavaScript、TypeScript、Shell、JSON、YAML、TOML、Markdown 等。未识别的文件按纯文本打开。内置语法来自 [two-face](https://docs.rs/two-face/)，无需运行时下载，许可见 `ji --licenses`。
+- **单词补全**：在词尾输入至少两个字符后按 **Tab**。例如，文件里已有 `user_name` 和 `user_id`，输入 `us` 后连续按 Tab 就能在两者之间切换。直接继续输入即可，按一次 **Ctrl+Z** 可退回 `us`。
+- 补全区分大小写，也会检索尚未保存的内容。先从光标处向前找，再向后找，最多保留 32 个不同的候选，跳过超过 256 字节的词。有选区或没有匹配时 Tab 仍用于缩进。执行 `completion off` 可关闭正文补全，不影响命令栏。
 - Enter 继承缩进，在 Python 的 `:` 或代码的 `{` 后增加一级。Tab / Shift+Tab 缩进或回退选中行，行首 Backspace 按缩进退格。`pairs on` 开启自动配对和选区包裹；粘贴不自动改写缩进。
 - 选中完整单词时，视口内的同词会弱高亮。光标旁的配对括号也会高亮（向相应方向扫描最多 64 KiB，不解析字符串和注释）。
 - 点击状态栏的 `^P Commands`、行列号或语言可打开相应命令提示。`help` 中输入文字即可筛选。
-- `zen` 切换专注模式。文本超过 4 MiB 时自动停用软折行和语法高亮；仅原始快照和当前文本都小于 512 KiB 时实时标记未保存的改动。
+- `zen` 切换专注模式。文本超过 4 MiB 时自动停用软折行、语法高亮和正文补全；仅原始快照和当前文本都小于 512 KiB 时实时标记未保存的改动。
 - 状态栏显示文件名、未保存标记 `●`、选区长度、行列位置；宽屏还会显示编码和语言。建议使用支持真彩色的终端。
+
+### 编辑快捷键
+
+如果终端拦截组合键，按 **Ctrl+P** 后输入对应命令。可在 `help` 中搜索按键或命令名。
+
+| 快捷键 | 操作 | 命令 |
+| --- | --- | --- |
+| Ctrl+← / → | 按词移动 | `wordleft` / `wordright` |
+| Ctrl+Shift+← / → | 按词选择 | `selectwordleft` / `selectwordright` |
+| Ctrl+Backspace / Delete | 向左 / 右删除一个词，有选区时删除选区 | `deletewordleft` / `deletewordright` |
+| Ctrl+/ | 切换当前行或选中行的注释 | `comment` |
+| Ctrl+Shift+K | 删除当前行或选中行 | `deleteline` |
+| Alt+↑ / ↓ | 上移 / 下移行 | `moveup` / `movedown` |
+| Alt+Shift+↑ / ↓ | 向上 / 向下复制行 | `duplicateup` / `duplicate` |
+| `Ctrl+Shift+\` | 跳到光标旁括号的另一端 | `bracket` |
+| Alt+← / → | 在当前文件的跳转历史中后退 / 前进 | `back` / `forward` |
+| Ctrl+D | 选中当前词，再按加入下一处匹配 | `selectnext` |
+
+跳转历史记录行号、符号、查找、括号和改动位置等跳转，不记录每次方向键移动。打开或重载文件会清空历史。
+
+传统终端可能把 Ctrl+Shift+K 和 Ctrl+K 都发成复制键，这时请用 `deleteline`，ji 不会猜测是否要删行。部分 Unix 终端中 Ctrl+7、Ctrl+4 分别与注释、括号跳转共用编码。若 Ctrl+Backspace 被发成普通退格或 Ctrl+H，ji 只按普通退格处理，向左删词可用 `deletewordleft`。
+
+### Ctrl+D 多处编辑
+
+把光标放在 `name` 上，按两次 **Ctrl+D** 就能同时选中两处 `name`，不会选到 `username`。继续按可逐个加入更多匹配，查到文件末尾会从头继续。若先手动选中一段文本，则按选中文字匹配，不要求整词。两种方式都区分大小写。
+
+- 状态栏显示光标数。输入、粘贴和删除同时作用于所有位置；每次按键或整次粘贴可一次撤销。复制时按文件顺序用换行分隔各选区。
+- **Esc** 回到最后一个光标；移动光标、点击正文或进入查找也会结束多处编辑。移动行、注释等行操作请先按 Esc。
+- 多光标时 Tab 插入一级缩进，Enter 插入换行，不触发单词补全、自动缩进或自动配对。
 
 ## 选择与剪贴板
 
